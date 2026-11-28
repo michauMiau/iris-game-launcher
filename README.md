@@ -40,7 +40,7 @@ No Claude or ChatGPT here.
 
 | Game    | Status |
 | :--------: | ------- |
-| BONELAB  | ✅ Leaderboards and achievements not implemented, Fusion broken |
+| BONELAB  | ✅ Achievements from the store work. Leaderboards not implemented, Fusion broken |
 | BONEWORKS | ⚠️ Launches, but the headset view does not appear yet. Linux test pending; on Windows the game refuses to start. |
 | [See More](docs/game-compatibility.md) |
 
