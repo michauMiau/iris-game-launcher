@@ -56,9 +56,9 @@ void AttachDetours()
 {
 	DetourTransactionBegin();
 	DetourUpdateThread(GetCurrentThread());
-	DetourAttach((PVOID*)&TrueLoadLibraryW, HookLoadLibraryW);
-	DetourAttach((PVOID*)&TrueLoadLibraryExW, HookLoadLibraryExW);
-	DetourAttach(&(PVOID&)TrueOpenEvent, HookOpenEvent);
+	DetourAttach((PVOID*)&TrueLoadLibraryW, (PVOID)HookLoadLibraryW);
+	DetourAttach((PVOID*)&TrueLoadLibraryExW, (PVOID)HookLoadLibraryExW);
+	DetourAttach(&(PVOID&)TrueOpenEvent, (PVOID)HookOpenEvent);
 	DetourTransactionCommit();
 }
 
@@ -66,9 +66,9 @@ void DetachDetours()
 {
 	DetourTransactionBegin();
 	DetourUpdateThread(GetCurrentThread());
-	DetourDetach((PVOID*)&TrueLoadLibraryW, HookLoadLibraryW);
-	DetourDetach((PVOID*)&TrueLoadLibraryExW, HookLoadLibraryExW);
-	DetourDetach(&(PVOID&)TrueOpenEvent, HookOpenEvent);
+	DetourDetach((PVOID*)&TrueLoadLibraryW, (PVOID)HookLoadLibraryW);
+	DetourDetach((PVOID*)&TrueLoadLibraryExW, (PVOID)HookLoadLibraryExW);
+	DetourDetach(&(PVOID&)TrueOpenEvent, (PVOID)HookOpenEvent);
 	DetourTransactionCommit();
 }
 
@@ -86,7 +86,7 @@ BOOL APIENTRY DllMain(HANDLE hModule, DWORD ul_reason_for_call, LPVOID lpReserve
 	{
 		case DLL_PROCESS_ATTACH:
 			revModule = (HMODULE)hModule;
-			GetModuleFileName(revModule, revModuleName, MAX_PATH);
+			GetModuleFileNameW(revModule, revModuleName, MAX_PATH);
 			swprintf(ovrModuleName, MAX_PATH, L"LibOVRRT%hs_%d.dll", pBitDepth, OVR_MAJOR_VERSION);
 
 			DetourRestoreAfterWith();

@@ -83,6 +83,9 @@ ovrResult Runtime::CreateInstance(XrInstance* out_Instance, const ovrInitParams*
 
 	XrInstanceCreateInfo createInfo = XR_TYPE(INSTANCE_CREATE_INFO);
 	createInfo.applicationInfo = { "Revive", REV_VERSION_INT, "Revive", REV_VERSION_INT, XR_CURRENT_API_VERSION };
+	// This box's SteamVR exposes only OpenXR 1.0; asking for 1.1.63 makes
+	// xrCreateInstance fail with XR_ERROR_API_VERSION_UNSUPPORTED (-4).
+	createInfo.applicationInfo.apiVersion = XR_MAKE_VERSION(1, 0, 63);
 	createInfo.enabledExtensionCount = (uint32_t)m_extensions.size();
 	createInfo.enabledExtensionNames = m_extensions.data();
 	CHK_XR(xrCreateInstance(&createInfo, out_Instance));

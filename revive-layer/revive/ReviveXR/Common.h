@@ -15,7 +15,7 @@
 #define REV_TRACE(x) MICROPROFILE_SCOPEI("Revive", #x, 0xff0000);
 #endif
 
-#define XR_ENUM_CASE_STR(name, val) case name: return L#name;
+#define XR_ENUM_CASE_STR(name, val) case name: return L"" #name;
 constexpr const wchar_t* ResultToString(XrResult e)
 {
 	switch (e)
@@ -62,7 +62,7 @@ extern XrResult g_LastResult;
 #define XR_FUNCTION(instance, func) \
 	static PFN_xr##func func = nullptr; \
 	if (!func) \
-		CHK_XR(xrGetInstanceProcAddr(instance, "xr" #func, (PFN_xrVoidFunction*)&##func));
+		CHK_XR(xrGetInstanceProcAddr(instance, "xr" #func, (PFN_xrVoidFunction*)&func));
 
 ovrResult ResultToOvrResult(XrResult error);
 XrTime AbsTimeToXrTime(XrInstance instance, double absTime);

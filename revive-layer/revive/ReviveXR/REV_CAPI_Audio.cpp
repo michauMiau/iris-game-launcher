@@ -146,7 +146,7 @@ OVR_PUBLIC_FUNCTION(ovrResult) ovr_GetAudioDeviceOutWaveId(UINT* deviceOutId)
 
 			// Check whether the endpoint ID string of this waveOut
 			// device matches that of the audio endpoint device.
-			if (lstrcmpi(strEndpointId, strEndpointIdKey) == 0)
+			if (lstrcmpiW(strEndpointId, strEndpointIdKey) == 0)
 			{
 				cachedId = waveOutId;  // found match
 				break;
@@ -231,7 +231,7 @@ OVR_PUBLIC_FUNCTION(ovrResult) ovr_GetAudioDeviceInWaveId(UINT* deviceInId)
 
 			// Check whether the endpoint ID string of this waveOut
 			// device matches that of the audio endpoint device.
-			if (lstrcmpi(strEndpointId, strEndpointIdKey) == 0)
+			if (lstrcmpiW(strEndpointId, strEndpointIdKey) == 0)
 			{
 				cachedId = waveInId;  // found match
 				break;

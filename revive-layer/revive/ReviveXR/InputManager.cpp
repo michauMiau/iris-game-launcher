@@ -12,7 +12,7 @@
 #include <vector>
 
 // Oculus SDK defines that constant vibration lasts 2.5 seconds
-#define MAX_VIBRATION_DURATION 2500000000i64
+#define MAX_VIBRATION_DURATION 2500000000LL
 
 XrPath InputManager::s_SubActionPaths[ovrHand_Count] = { XR_NULL_PATH, XR_NULL_PATH };
 
@@ -141,8 +141,15 @@ unsigned int InputManager::SpaceRelationToPoseState(const XrSpaceLocation& locat
 		XR::Vector3f currav(spaceVelocity->angularVelocity);
 		XR::Vector3f lastav(lastPoseState.AngularVelocity);
 		outPoseState.AngularVelocity = currav;
-		outPoseState.AngularAcceleration = time > lastPoseState.TimeInSeconds ?
-			(currav - lastav) / float(time - lastPoseState.TimeInSeconds) : lastPoseState.AngularAcceleration;
+		if (time > lastPoseState.TimeInSeconds)
+		{
+			XR::Vector3f accel((currav - lastav) / float(time - lastPoseState.TimeInSeconds));
+			outPoseState.AngularAcceleration = static_cast<const ovrVector3f&>(accel);
+		}
+		else
+		{
+			outPoseState.AngularAcceleration = lastPoseState.AngularAcceleration;
+		}
 	}
 	else
 	{
@@ -155,8 +162,15 @@ unsigned int InputManager::SpaceRelationToPoseState(const XrSpaceLocation& locat
 		XR::Vector3f currlv(spaceVelocity->linearVelocity);
 		XR::Vector3f lastlv(lastPoseState.LinearVelocity);
 		outPoseState.LinearVelocity = currlv;
-		outPoseState.LinearAcceleration = time > lastPoseState.TimeInSeconds ?
-			(currlv - lastlv) / float(time - lastPoseState.TimeInSeconds) : lastPoseState.LinearAcceleration;
+		if (time > lastPoseState.TimeInSeconds)
+		{
+			XR::Vector3f accel((currlv - lastlv) / float(time - lastPoseState.TimeInSeconds));
+			outPoseState.LinearAcceleration = static_cast<const ovrVector3f&>(accel);
+		}
+		else
+		{
+			outPoseState.LinearAcceleration = lastPoseState.LinearAcceleration;
+		}
 	}
 	else
 	{

@@ -57,6 +57,12 @@ namespace XR {
 		// Inherit constructors
 		using OVR::Vector3f::Vector3;
 		Vector3f() : OVR::Vector3f() { }
+		Vector3f(const OVR::Vector3f& s) : OVR::Vector3f(s) { }
+
+		static Vector3f Zero()
+		{
+			return Vector3f(OVR::Vector3f::Zero());
+		}
 
 		// OpenXR-interop support
 		Vector3f(const XrVector3f& s)
@@ -66,6 +72,11 @@ namespace XR {
 		operator const XrVector3f& () const
 		{
 			return reinterpret_cast<const XrVector3f&>(*this);
+		}
+
+		operator const ovrVector3f& () const
+		{
+			return reinterpret_cast<const ovrVector3f&>(*this);
 		}
 	};
 
@@ -88,8 +99,12 @@ namespace XR {
 
 		static Quatf Identity()
 		{
-			return OVR::Quatf::Identity();
+			return Quatf(OVR::Quatf::Identity());
 		}
+
+		Quatf(const OVR::Quatf& s)
+			: OVR::Quatf(s)
+		{ }
 	};
 
 	class Posef : public OVR::Posef
@@ -111,8 +126,12 @@ namespace XR {
 
 		static Posef Identity()
 		{
-			return OVR::Posef::Identity();
+			return Posef(OVR::Posef::Identity());
 		}
+
+		Posef(const OVR::Posef& s)
+			: OVR::Posef(s)
+		{ }
 	};
 
 	class FovPort : public OVR::FovPort

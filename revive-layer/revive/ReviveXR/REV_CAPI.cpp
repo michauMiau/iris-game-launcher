@@ -560,7 +560,7 @@ OVR_PUBLIC_FUNCTION(ovrTouchHapticsDesc) ovr_GetTouchHapticsDesc(ovrSession sess
 		if ((*session->CurrentFrame).predictedDisplayPeriod == 0)
 			desc.SampleRateHz = 0;
 		else
-			desc.SampleRateHz = (int)(1000000000i64 / (*session->CurrentFrame).predictedDisplayPeriod);
+			desc.SampleRateHz = (int)(1000000000LL / (*session->CurrentFrame).predictedDisplayPeriod);
 		desc.SampleSizeInBytes = sizeof(uint8_t);
 		desc.SubmitMaxSamples = OVR_HAPTICS_BUFFER_SAMPLES_MAX;
 		desc.SubmitMinSamples = 1;

@@ -163,10 +163,10 @@ OVR_PUBLIC_FUNCTION(ovrResult) ovr_CreateTextureSwapChainDX(ovrSession session,
 			DetourUpdateThread(GetCurrentThread());
 			// Hook D3D11 functions so we can ensure NULL descriptors keep working on typeless formats
 			// This fixes Echo Arena, among others.
-			DetourVirtual(pDevice.Get(), 7, (PVOID*)&TrueCreateShaderResourceView, HookCreateShaderResourceView);
-			session->HookedFunctions.insert(std::make_pair((PVOID*)&TrueCreateShaderResourceView, HookCreateShaderResourceView));
-			DetourVirtual(pDevice.Get(), 9, (PVOID*)&TrueCreateRenderTargetView, HookCreateRenderTargetView);
-			session->HookedFunctions.insert(std::make_pair((PVOID*)&TrueCreateRenderTargetView, HookCreateRenderTargetView));
+			DetourVirtual(pDevice.Get(), 7, (PVOID*)&TrueCreateShaderResourceView, (PVOID)HookCreateShaderResourceView);
+			session->HookedFunctions.insert(std::make_pair((PVOID*)&TrueCreateShaderResourceView, (PVOID)HookCreateShaderResourceView));
+			DetourVirtual(pDevice.Get(), 9, (PVOID*)&TrueCreateRenderTargetView, (PVOID)HookCreateRenderTargetView);
+			session->HookedFunctions.insert(std::make_pair((PVOID*)&TrueCreateRenderTargetView, (PVOID)HookCreateRenderTargetView));
 			DetourTransactionCommit();
 
 			XrGraphicsBindingD3D11KHR graphicsBinding = XR_TYPE(GRAPHICS_BINDING_D3D11_KHR);
@@ -197,10 +197,10 @@ OVR_PUBLIC_FUNCTION(ovrResult) ovr_CreateTextureSwapChainDX(ovrSession session,
 			// This fixes Echo Arena, among others.
 			DetourTransactionBegin();
 			DetourUpdateThread(GetCurrentThread());
-			DetourVirtual(pDevice12.Get(), 18, (PVOID*)&TrueCreateShaderResourceView12, HookCreateShaderResourceView12);
-			session->HookedFunctions.insert(std::make_pair((PVOID*)&TrueCreateShaderResourceView12, HookCreateShaderResourceView12));
-			DetourVirtual(pDevice12.Get(), 20, (PVOID*)&TrueCreateRenderTargetView12, HookCreateRenderTargetView12);
-			session->HookedFunctions.insert(std::make_pair((PVOID*)&TrueCreateRenderTargetView12, HookCreateRenderTargetView12));
+			DetourVirtual(pDevice12.Get(), 18, (PVOID*)&TrueCreateShaderResourceView12, (PVOID)HookCreateShaderResourceView12);
+			session->HookedFunctions.insert(std::make_pair((PVOID*)&TrueCreateShaderResourceView12, (PVOID)HookCreateShaderResourceView12));
+			DetourVirtual(pDevice12.Get(), 20, (PVOID*)&TrueCreateRenderTargetView12, (PVOID)HookCreateRenderTargetView12);
+			session->HookedFunctions.insert(std::make_pair((PVOID*)&TrueCreateRenderTargetView12, (PVOID)HookCreateRenderTargetView12));
 			DetourTransactionCommit();
 
 			XrGraphicsBindingD3D12KHR graphicsBinding = XR_TYPE(GRAPHICS_BINDING_D3D12_KHR);

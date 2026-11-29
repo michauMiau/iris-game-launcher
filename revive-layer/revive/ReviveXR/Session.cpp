@@ -93,9 +93,10 @@ ovrResult ovrHmdStruct::InitSession(XrInstance instance)
 		graphicsBinding.device = pDevice.Get();
 		CHK_OVR(StartSession(&graphicsBinding));
 
-		if (Runtime::Get().UseHack(Runtime::HACK_WAIT_FOR_SESSION_READY))
+		// A temporary session must be begun before xrLocateViews: SteamVR
+		// returns XR_ERROR_VALIDATION_FAILURE (-1015 in ovr_Create) otherwise.
+		// Wait for READY and begin it for every runtime, not just WMR.
 		{
-			// Synchronously wait for the fake session to become ready.
 			XrEventDataBuffer event;
 			const XrEventDataSessionStateChanged& stateChanged =
 				reinterpret_cast<XrEventDataSessionStateChanged&>(event);
