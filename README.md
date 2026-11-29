@@ -41,7 +41,7 @@ No Claude or ChatGPT here.
 | Game    | Status |
 | :--------: | ------- |
 | BONELAB  | ✅ Achievements from the store work. Leaderboards not implemented, Fusion broken |
-| BONEWORKS | ⚠️ Launches, but the headset view does not appear yet. Linux test pending; on Windows the game refuses to start. |
+| BONEWORKS | ⚠️ Launches with a VR session on Windows via the vendored ReviveXR layer; Linux test pending. The headset view now appears on SteamVR, but hand tracking and long-session stability are unverified. |
 | [See More](docs/game-compatibility.md) |
 
 ## License

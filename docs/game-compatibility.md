@@ -14,4 +14,4 @@ the launcher replaces with its own translator — those are the tricky ones.
 
 | Title | State |
 |---|---|
-| **Boneworks** | Launches, but the headset view does not appear yet. Linux test pending; on Windows the game refuses to start (it checks the plugin's signature). |
+| **Boneworks** | On Windows it launches with a VR session through the vendored ReviveXR layer; SteamVR registers the game as an OpenXR scene. Long-session stability and hand tracking are unverified. Linux test pending. |
