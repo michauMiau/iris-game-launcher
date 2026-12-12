@@ -83,6 +83,7 @@ fn rescan_registers_a_store_owned_folder_instead_of_a_twin_card() {
         version_code: 0,
         branches: Vec::new(),
         proton: String::new(),
+        steam_added: false,
         launch_args: Vec::new(),
         launch_env: Vec::new(),
     });
@@ -307,6 +308,7 @@ fn index_keyed_popups_reset_when_library_shrinks() {
         partial: false,
         branches: Vec::new(),
         proton: String::new(),
+        steam_added: false,
     });
     app.store.apps.push(GameEntry {
         description: String::new(),
@@ -326,6 +328,7 @@ fn index_keyed_popups_reset_when_library_shrinks() {
         partial: false,
         branches: Vec::new(),
         proton: String::new(),
+        steam_added: false,
     });
     app.tweak_popup = Some(1);
     app.custom_pick = Some(1);

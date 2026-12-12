@@ -47,7 +47,6 @@ pub(crate) const PL: &[(&str, &str)] = &[
     ("menu_section_mods", "Mody i narzędzia"),
     ("menu_section_store", "Sklep i wersje"),
     ("menu_section_danger", "Strefa niebezpieczna"),
-    ("channel_label", "Kanał:"),
     ("import_match_title", "Która gra z biblioteki odpowiada ten folder?"),
     ("import_match_none", "Żadna, importuj jako zwykły folder"),
     ("import_match_no_store", "Brak gier ze sklepu, więc import zostanie zwykłym folderem."),

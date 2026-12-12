@@ -80,22 +80,23 @@ pub fn write_shortcut_desktop(
 
 /// Add one game while asking Steam through the protocol. Needs a running
 /// Steam client; the desktop file keeps working after a restart, so every
-/// press re-writes it and re-sends the URL.
+/// press re-writes it and re-sends the URL. Returns true when the URL was
+/// handed to Steam, so the caller can mark the entry as sent.
 #[cfg(target_os = "linux")]
-pub fn add_to_steam(app: &mut App, idx: usize) {
+pub fn add_to_steam(app: &mut App, idx: usize) -> bool {
     let Some(g) = app.store.apps.get(idx).cloned() else {
         app.status = "this game is no longer in the library".into();
-        return;
+        return false;
     };
     if !crate::steam_present() {
         app.status = tr(&app.config, "onboard_steam_no_client");
-        return;
+        return false;
     }
     let path = match write_shortcut_desktop(app.data_root(), &g) {
         Ok(p) => p,
         Err(e) => {
             app.status = format!("shortcut write failed: {e}");
-            return;
+            return false;
         }
     };
     // SteamOS-style sentinel: lets the client add the entry without opening
@@ -119,14 +120,21 @@ pub fn add_to_steam(app: &mut App, idx: usize) {
                 .spawn()
         });
     match res {
-        Ok(_) => app.status = tr(&app.config, "onboard_steam_queued"),
-        Err(e) => app.status = format!("steam command failed: {e}"),
+        Ok(_) => {
+            app.status = tr(&app.config, "onboard_steam_queued");
+            true
+        }
+        Err(e) => {
+            app.status = format!("steam command failed: {e}");
+            false
+        }
     }
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn add_to_steam(app: &mut App, _idx: usize) {
+pub fn add_to_steam(app: &mut App, _idx: usize) -> bool {
     app.status = "Steam shortcuts are Linux only".into();
+    false
 }
 
 #[cfg(target_os = "linux")]

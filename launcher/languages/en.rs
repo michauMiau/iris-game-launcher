@@ -47,7 +47,6 @@ pub(crate) const EN: &[(&str, &str)] = &[
     ("menu_section_mods", "Mods & tools"),
     ("menu_section_store", "Store & versions"),
     ("menu_section_danger", "Danger zone"),
-    ("channel_label", "Channel:"),
     ("import_match_title", "Which library game is this folder?"),
     ("import_match_none", "None of them, import as a plain folder"),
     ("import_match_no_store", "No store games yet, so this will import as a plain folder."),

@@ -273,6 +273,11 @@ struct GameEntry {
     /// Per-game Proton script override; empty = use the global pick. Linux only.
     #[serde(default)]
     pub proton: String,
+    /// We fired the `steam://addnonsteamgame/` URL for this game once. Steam
+    /// does not confirm back, so this marks "sent", not "confirmed in the
+    /// library" — but it lets the menu show the entry was handed off.
+    #[serde(default)]
+    pub steam_added: bool,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -4347,6 +4352,7 @@ impl App {
                             version_code: info.version_code,
                             branches: Vec::new(),
                             proton: String::new(),
+                            steam_added: false,
                             launch_args: Vec::new(),
                             launch_env: Vec::new(),
                         });
@@ -4600,6 +4606,7 @@ impl App {
             partial: false,
             branches: Vec::new(),
             proton: String::new(),
+            steam_added: false,
         };
         self.store.apps.push(entry.clone());
         self.save_store();
@@ -4744,6 +4751,7 @@ impl App {
                         version_code: 0,
                         branches: Vec::new(),
                         proton: String::new(),
+                        steam_added: false,
                         launch_args: Vec::new(),
                         launch_env: Vec::new(),
                     });
@@ -5933,8 +5941,22 @@ impl App {
                     #[cfg(target_os = "linux")]
                     if installed {
                         ui.separator();
-                        if ui.button(tr(&self.config, "onboard_add_to_steam")).clicked() {
-                            steam_shortcuts::add_to_steam(self, idx);
+                        // Steam never confirms the addnonsteamgame URL, so the
+                        // flag means "we handed it off", not "confirmed in the
+                        // library". The button stays enabled either way: a
+                        // second press re-sends, which is harmless and recovers
+                        // if the first press landed while Steam was closed.
+                        let already = self.store.apps[idx].steam_added;
+                        let label = if already {
+                            format!("✓ {}", tr(&self.config, "onboard_add_to_steam"))
+                        } else {
+                            tr(&self.config, "onboard_add_to_steam")
+                        };
+                        if ui.button(label).clicked() {
+                            if steam_shortcuts::add_to_steam(self, idx) {
+                                self.store.apps[idx].steam_added = true;
+                                self.save_store();
+                            }
                             ui.close_menu();
                         }
                     }
@@ -6161,7 +6183,7 @@ impl App {
                     // Long lists used to push every other row out of view;
                     // cap the height and scroll instead.
                     egui::ScrollArea::vertical()
-                        .max_height(110.0)
+                        .max_height(150.0)
                         .show(ui, |ui| {
                             for a in &ach {
                                 ui.horizontal(|ui| {
