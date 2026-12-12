@@ -5880,10 +5880,18 @@ impl App {
         ui.colored_label(egui::Color32::from_gray(140), text);
     }
 
+    fn danger_header(&self, ui: &mut egui::Ui, text: &str) {
+        ui.colored_label(egui::Color32::from_rgb(190, 110, 110), text);
+    }
+
     /// Dedicated page for one game: art, Play/Install, and the ⋯ menu with
     /// update, verify, browse files, uninstall, versions, MelonLoader and a
     /// per-game Proton choice.
     fn game_page(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, idx: usize) {
+        // The page renders inside a ScrollArea, so ui.available_height() is
+        // unbounded and cannot size the achievement list. The screen rect is
+        // the only stable height; header + controls + status bar take ~210 px.
+        let page_height = ctx.content_rect().height() - 210.0;
         let g = self.store.apps[idx].clone();
         // A half-downloaded folder is not installed: partial games offer
         // Install (which reuses intact files), never Play/Verify/Uninstall-as-installed.
@@ -5928,29 +5936,25 @@ impl App {
                     // headers below group what a player actually looks for.
                     self.section_header(ui, &tr(&self.config, "menu_section_install"));
                     // Mirrors open_install's refusals: a clickable button that
-                    // always errors is a lying button.
+                    // always errors is a lying button. Reinstall lives in the
+                    // danger group below, so this row is install or update only.
                     ui.add_enabled_ui(self.installable(idx), |ui| {
-                        if ui
-                            .button(if installed {
-                                if newer {
-                                    "Update".to_string()
-                                } else {
-                                    tr(&self.config, "reinstall")
-                                }
-                            } else {
-                                tr(&self.config, "install")
-                            })
-                            .clicked()
-                        {
+                        let pressed = if !installed {
+                            ui.button(tr(&self.config, "install")).clicked()
+                        } else if newer {
+                            ui.button("Update").clicked()
+                        } else {
+                            false
+                        };
+                        if pressed {
                             self.open_install();
-                            ui.close_menu();
+                            ui.close();
                         }
                     });
                     // Steam was parked at the very bottom of the page; it
                     // belongs next to the install actions that create the entry.
                     #[cfg(target_os = "linux")]
                     if installed {
-                        ui.separator();
                         // Steam never confirms the addnonsteamgame URL, so the
                         // flag means "we handed it off", not "confirmed in the
                         // library". The button stays enabled either way: a
@@ -5967,7 +5971,7 @@ impl App {
                                 self.store.apps[idx].steam_added = true;
                                 self.save_store();
                             }
-                            ui.close_menu();
+                            ui.close();
                         }
                     }
                     // While a download is writing this folder, repair actions
@@ -5979,14 +5983,14 @@ impl App {
                         ui.add_enabled_ui(!dl_busy, |ui| {
                             if installed && ui.button(tr(&self.config, "verify_files")).clicked() {
                                 self.check_files();
-                                ui.close_menu();
+                                ui.close();
                             }
                             if installed && ui.button(tr(&self.config, "browse_files")).clicked() {
                                 self.status = match open_folder(Path::new(&g.install_dir)) {
                                     Ok(()) => format!("opened {}", g.install_dir),
                                     Err(e) => e,
                                 };
-                                ui.close_menu();
+                                ui.close();
                             }
                             // The Unity data folder (saves, Player.log) lives in
                             // the Wine prefix on Linux and in LOCALAPPDATA on
@@ -6009,26 +6013,7 @@ impl App {
                                         self.status = "data folder not there yet — it appears after the game first runs".into();
                                     }
                                 }
-                                ui.close_menu();
-                            }
-                            // Run any other exe from this folder inside the game's
-                            // prefix (mod managers, patchers, config tools).
-                            if !g.install_dir.is_empty()
-                                && ui.button(tr(&self.config, "run_other_exe")).clicked()
-                            {
-                                let dir = PathBuf::from(&g.install_dir);
-                                match system_pick(&dir, false) {
-                                    Some(Some(exe)) => self.run_in_prefix(idx, &exe),
-                                    Some(None) => {
-                                        self.status = "exe choice cancelled".into();
-                                    }
-                                    None => {
-                                        // No system dialog: show the folder's own
-                                        // exe list instead of refusing silently.
-                                        self.custom_pick = Some(idx);
-                                    }
-                                }
-                                ui.close_menu();
+                                ui.close();
                             }
                         });
                         ui.separator();
@@ -6044,20 +6029,14 @@ impl App {
                                 auth::log_line("launch options popup opened");
                                 // The open menu sits above the popup layer and
                                 // swallows its clicks — close it when opening.
-                                ui.close_menu();
+                                ui.close();
                             }
                             #[cfg(not(target_os = "windows"))]
                             if !g.install_dir.is_empty()
                                 && ui.button(tr(&self.config, "wine_settings")).clicked()
                             {
                                 self.run_winecfg(idx);
-                                ui.close_menu();
-                            }
-                            if !g.install_dir.is_empty()
-                                && ui.button(tr(&self.config, "reset_prefix")).clicked()
-                            {
-                                self.reset_prefix(idx);
-                                ui.close_menu();
+                                ui.close();
                             }
                         });
                     }
@@ -6072,6 +6051,23 @@ impl App {
                         && !self.install_inflight
                         && !self.dl_busy(idx);
                     ui.add_enabled_ui(melon_ready, |ui| {
+                        // Patching tools and alternate exes belong with mods,
+                        // not with the file browser actions above.
+                        if !g.install_dir.is_empty()
+                            && ui.button(tr(&self.config, "run_other_exe")).clicked()
+                        {
+                            let dir = PathBuf::from(&g.install_dir);
+                            match system_pick(&dir, false) {
+                                Some(Some(exe)) => self.run_in_prefix(idx, &exe),
+                                Some(None) => {
+                                    self.status = "exe choice cancelled".into();
+                                }
+                                None => {
+                                    self.custom_pick = Some(idx);
+                                }
+                            }
+                            ui.close();
+                        }
                         if ui.button(tr(&self.config, "install_melon")).clicked() {
                             // Per-game installer: versions list lives in a popup,
                             // not in Settings.
@@ -6079,24 +6075,7 @@ impl App {
                                 self.load_releases("LavaGang/MelonLoader");
                             }
                             self.melon_popup = Some(idx);
-                            ui.close_menu();
-                        }
-                    });
-                    ui.separator();
-                    self.section_header(ui, &tr(&self.config, "menu_section_store"));
-                    ui.add_enabled_ui(!self.session.token.is_empty(), |ui| {
-                        if ui.button(tr(&self.config, "check_updates")).clicked() {
-                            // Pull the branch list (public + beta) fresh and
-                            // report what newer build the store hands out.
-                            // list_channels sets its own status; claiming a
-                            // check here when it refused ("channels already
-                            // loading") was a lie.
-                            self.list_channels();
-                            ui.close_menu();
-                        }
-                        if ui.button(tr(&self.config, "show_versions")).clicked() {
-                            self.list_channels();
-                            ui.close_menu();
+                            ui.close();
                         }
                     });
                     #[cfg(not(target_os = "windows"))]
@@ -6107,11 +6086,25 @@ impl App {
                         // keeps the ⋯ menu readable while a build is picked.
                         if ui.button(tr(&self.config, "proton")).clicked() {
                             self.game_proton_popup = Some(idx);
-                            ui.close_menu();
+                            ui.close();
                         }
                     }
                     ui.separator();
-                    self.section_header(ui, &tr(&self.config, "menu_section_danger"));
+                    self.danger_header(ui, &tr(&self.config, "menu_section_danger"));
+                    // These can drop real game data. Reinstall keeps files but
+                    // redownloads; reset can take the save folder with it.
+                    ui.add_enabled_ui(!dl_busy && self.installable(idx), |ui| {
+                        if installed && ui.button(tr(&self.config, "reinstall")).clicked() {
+                            self.open_install();
+                            ui.close();
+                        }
+                    });
+                    ui.add_enabled_ui(!dl_busy && !g.install_dir.is_empty(), |ui| {
+                        if ui.button(tr(&self.config, "reset_prefix")).clicked() {
+                            self.reset_prefix(idx);
+                            ui.close();
+                        }
+                    });
                     // A partial entry may have files on disk even with no
                     // install dir registered; an empty dir would make the
                     // popup's button always answer "nothing installed".
@@ -6120,7 +6113,7 @@ impl App {
                             && ui.button(tr(&self.config, "uninstall")).clicked()
                         {
                             self.uninstall_ask = Some(idx);
-                            ui.close_menu();
+                            ui.close();
                         }
                     });
                 });
@@ -6153,6 +6146,8 @@ impl App {
                 ui.painter()
                     .rect_filled(rect, 6.0, egui::Color32::from_gray(40));
             }
+            let right_w = ui.available_width();
+            ui.allocate_ui(egui::vec2(right_w, page_height), |ui| {
             ui.vertical(|ui| {
                 // Achievements first, game info below (user request); both
                 // used to stack under the cover with no separation.
@@ -6186,14 +6181,34 @@ impl App {
                 } else {
                     let unlocked = ach.iter().filter(|a| a.unlocked).count();
                     let total = ach.len();
-                    ui.add(
-                        egui::ProgressBar::new(unlocked as f32 / total as f32)
-                            .text(format!("{unlocked}/{total}")),
-                    );
-                    // Long lists used to push every other row out of view;
-                    // cap the height and scroll instead.
+                    ui.horizontal(|ui| {
+                        // A custom bar keeps 0/55 fully grey. egui's ProgressBar
+                        // paints a sliver of fill even at zero and puts the text
+                        // inside, which read like one unlocked achievement.
+                        let bar_w = (ui.available_width() - 50.0).max(40.0);
+                        let (rect, _) = ui.allocate_exact_size(
+                            egui::vec2(bar_w, 12.0),
+                            egui::Sense::hover(),
+                        );
+                        ui.painter().rect_filled(rect, 3.0, egui::Color32::from_gray(55));
+                        if unlocked > 0 {
+                            let filled = egui::Rect::from_min_size(
+                                rect.min,
+                                egui::vec2(rect.width() * unlocked as f32 / total as f32, rect.height()),
+                            );
+                            ui.painter().rect_filled(
+                                filled,
+                                3.0,
+                                egui::Color32::from_rgb(72, 132, 82),
+                            );
+                        }
+                        ui.label(format!("{unlocked}/{total}"));
+                    });
+                    // The list takes the room the page actually has; the old
+                    // fixed cap left half the window empty on a tall display.
+                    let list_h = (page_height - 150.0).clamp(180.0, 480.0);
                     egui::ScrollArea::vertical()
-                        .max_height(150.0)
+                        .max_height(list_h)
                         .show(ui, |ui| {
                             for a in &ach {
                                 ui.horizontal(|ui| {
@@ -6226,8 +6241,15 @@ impl App {
                                     } else {
                                         tr(&self.config, "achievements_locked")
                                     };
-                                    ui.colored_label(label_color, text)
-                                        .on_hover_text(status);
+                                    let remaining = ui.available_width();
+                                    ui.add_sized(
+                                        [remaining, 0.0],
+                                        egui::Label::new(
+                                            egui::RichText::new(text).color(label_color),
+                                        )
+                                        .wrap(),
+                                    )
+                                    .on_hover_text(status);
                                 });
                             }
                         });
@@ -6310,6 +6332,7 @@ impl App {
                     );
                 }
             });
+            });
         });
         ui.separator();
         // Controls: Play is the primary action (largest, filled); Reinstall is
@@ -6318,47 +6341,39 @@ impl App {
         ui.horizontal(|ui| {
             let has_token = !self.session.token.is_empty();
 
-            if self.running_flag.load(std::sync::atomic::Ordering::Relaxed) {
+            let running = self.running_flag.load(std::sync::atomic::Ordering::Relaxed);
+            let primary = if running {
+                tr(&self.config, "running")
+            } else if installed {
+                tr(&self.config, "play")
+            } else {
+                tr(&self.config, "install")
+            };
+            let primary_ready = if running {
+                true
+            } else if installed {
+                !(self.dl_busy(idx))
+            } else {
+                self.installable(idx)
+            };
+            ui.add_enabled_ui(primary_ready, |ui| {
                 if ui
                     .add(
-                        egui::Button::new(tr(&self.config, "running"))
-                            .min_size(egui::vec2(150.0, 40.0))
+                        egui::Button::new(egui::RichText::new(primary).size(20.0))
+                            .min_size(egui::vec2(150.0, 44.0))
                             .fill(egui::Color32::from_rgb(72, 132, 82)),
                     )
                     .clicked()
                 {
-                    self.stop_ask = Some(true);
-                }
-            } else {
-                ui.add_enabled_ui(installed && !(self.dl_busy(idx)), |ui| {
-                    if ui
-                        .add(
-                            egui::Button::new(tr(&self.config, "play"))
-                                .min_size(egui::vec2(150.0, 40.0))
-                                .fill(egui::Color32::from_rgb(72, 132, 82)),
-                        )
-                        .clicked()
-                    {
+                    if running {
+                        self.stop_ask = Some(true);
+                    } else if installed {
                         self.launch();
+                    } else {
+                        self.open_install();
                     }
-                });
-            }
-            ui.add_enabled_ui(self.installable(idx), |ui| {
-                if ui
-                    .add(
-                        egui::Button::new(if installed {
-                            tr(&self.config, "reinstall")
-                        } else {
-                            tr(&self.config, "install")
-                        })
-                        .min_size(egui::vec2(110.0, 34.0)),
-                    )
-                    .clicked()
-                {
-                    self.open_install();
                 }
             });
-
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let update_desc = self.update_available();
                 let update_btn = if let Some(ref desc) = update_desc {
@@ -6412,11 +6427,12 @@ fn cover_texture(
 }
 
 impl eframe::App for App {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
         if self.ctx.is_none() {
             self.ctx = Some(ctx.clone());
         }
-        apply_theme(ctx, &self.config.theme);
+        apply_theme(&ctx, &self.config.theme);
         self.poll_running_liveness();
         self.poll_launch();
         // egui idles without input events; background redeem/fetch results
@@ -6464,7 +6480,7 @@ impl eframe::App for App {
         // bearer, and an in-flight probe could re-set it for the old token.
         let verified = signed && self.verified_account.is_some();
         let owned = self.store.apps.iter().filter(|g| g.entitled).count();
-        egui::TopBottomPanel::bottom("status_bar").show(ctx, |ui| {
+        egui::Panel::bottom("status_bar").show(ui, |ui| {
             ui.horizontal(|ui| {
                 let (marker_text, tone) = marker(signed, verified, self.probe_inflight);
                 ui.horizontal(|ui| {
@@ -6508,7 +6524,7 @@ impl eframe::App for App {
             });
         });
         let settings = self.settings_page;
-        egui::CentralPanel::default().show(ctx, |ui| {
+        egui::Frame::new().show(ui, |ui| {
             if self.onboarding.active {
                 onboarding::render(self, ui);
                 return;
@@ -6628,7 +6644,7 @@ impl eframe::App for App {
                                     if ui.button(tr(&self.config, &format!("theme_{th}"))).clicked() {
                                         self.config.theme = th.to_string();
                                         self.save_config();
-                                        ui.close_menu();
+                                        ui.close();
                                     }
                                 }
                             });
@@ -6639,7 +6655,7 @@ impl eframe::App for App {
                                     if ui.button(tr(&self.config, &format!("lang_{code}"))).clicked() {
                                         self.config.lang = code.to_string();
                                         self.save_config();
-                                        ui.close_menu();
+                                        ui.close();
                                     }
                                 }
                             });
@@ -7056,7 +7072,7 @@ impl eframe::App for App {
                             }
                         });
                 } else if let Some(idx) = self.open_game.filter(|i| self.store.apps.get(*i).is_some()) {
-                    self.game_page(ctx, ui, idx);
+                    self.game_page(&ctx, ui, idx);
                 } else {
                     ui.horizontal(|ui| {
                         let signed_in = !self.session.token.is_empty();
@@ -7118,7 +7134,7 @@ impl eframe::App for App {
                                     egui::pos2(rect.max.x, rect.max.y - 26.0),
                                 );
                                 if let Some(tex) =
-                                    cover_texture(ctx, &covers, &key, &mut self.tex_cache).filter(|_| !self.covers_off)
+                                    cover_texture(&ctx, &covers, &key, &mut self.tex_cache).filter(|_| !self.covers_off)
                                 {
                                     let uv = egui::Rect::from_min_max(
                                         egui::pos2(0.0, 0.0),
@@ -7138,6 +7154,7 @@ impl eframe::App for App {
                                         rect,
                                         6.0,
                                         egui::Stroke::new(2.0_f32, egui::Color32::from_gray(200)),
+                                        egui::StrokeKind::Outside,
                                     );
                                 }
                                 // The cover is the whole card; the painted line
@@ -7171,7 +7188,7 @@ impl eframe::App for App {
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .order(egui::Order::Foreground)
-                .show(ctx, |ui| {
+                .show(ui, |ui| {
                     ui.label(tr(&self.config, "stop_question"));
                     ui.horizontal(|ui| {
                         if ui.button(tr(&self.config, "stop_soft")).clicked() {
@@ -7196,7 +7213,7 @@ impl eframe::App for App {
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .order(egui::Order::Foreground)
-                .show(ctx, |ui| {
+                .show(ui, |ui| {
                     ui.label(tr(&self.config, "logout_warning"));
                     ui.horizontal(|ui| {
                         if ui.button(tr(&self.config, "logout_confirm")).clicked() {
@@ -7229,7 +7246,7 @@ impl eframe::App for App {
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .order(egui::Order::Foreground)
-                .show(ctx, |ui| {
+                .show(ui, |ui| {
                     if entries.is_empty() {
                         ui.label(tr(&self.config, "import_match_no_store"));
                     }
@@ -7276,7 +7293,7 @@ impl eframe::App for App {
             // Foreground layer: menus paint here too, and the popup is
             // shown last in that layer, so nothing above can eat its clicks.
             .order(egui::Order::Foreground)
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 ui.set_max_width(460.0);
                 ui.label(tr(&self.config, "tweak_hint"));
                 ui.colored_label(
@@ -7417,7 +7434,7 @@ impl eframe::App for App {
             egui::Window::new("Run another exe in this folder")
                 .order(egui::Order::Foreground)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
+                .show(ui, |ui| {
                     if files.is_empty() {
                         ui.label("no runnable exe found in this folder");
                     } else {
@@ -7447,7 +7464,7 @@ impl eframe::App for App {
             egui::Window::new(format!("Install {name}"))
                 .order(egui::Order::Foreground)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
+                .show(ui, |ui| {
                     ui.label(format!("version: {}", p.channel));
                     if p.sizing {
                         ui.label("measuring the download size…");
@@ -7492,7 +7509,7 @@ impl eframe::App for App {
             egui::Window::new(tr(&self.config, "dir_popup_title"))
                 .order(egui::Order::Foreground)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
+                .show(ui, |ui| {
                     ui.label(i18n::fill(
                         tr(&self.config, "dir_popup_inside").as_str(),
                         &[("path", &short_path(&start.display().to_string()))],
@@ -7592,7 +7609,7 @@ impl eframe::App for App {
             egui::Window::new(format!("Uninstall {name}"))
                 .order(egui::Order::Foreground)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
+                .show(ui, |ui| {
                 ui.label("This deletes the game folder from disk. The library entry stays, so you can install again later.");
                 ui.horizontal(|ui| {
                     // A download writing this folder must not race remove_dir_all.
@@ -7629,7 +7646,7 @@ impl eframe::App for App {
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .order(egui::Order::Foreground)
-                .show(ctx, |ui| {
+                .show(ui, |ui| {
                     ui.label(i18n::fill(
                         &tr(&self.config, "proton_for_x"),
                         &[("name", &name)],
@@ -7690,7 +7707,7 @@ impl eframe::App for App {
             ))
             .order(egui::Order::Foreground)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 if !installed {
                     ui.label(tr(&self.config, "melon_not_installed"));
                 }
@@ -7732,7 +7749,7 @@ impl eframe::App for App {
             egui::Window::new("Proton version")
                 .order(egui::Order::Foreground)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
+                .show(ui, |ui| {
                     if self.proton_releases.is_empty() {
                         ui.label(tr(&self.config, "proton_release_loading"));
                     } else {

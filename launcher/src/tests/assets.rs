@@ -40,7 +40,7 @@ fn embedded_logo_texture_uses_its_own_dimensions() {
     let rgba = img.to_rgba8();
     let (w, h) = (rgba.width() as usize, rgba.height() as usize);
     let ci = egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba.into_raw());
-    assert_eq!(ci.pixels.len(), w * h);
+    assert_eq!(ci.pixels().len(), w * h);
 }
 
 #[test]

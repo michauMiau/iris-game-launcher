@@ -177,7 +177,7 @@ pub fn render(app: &mut App, ui: &mut egui::Ui) {
     // Content and navigation form one block, centered as a unit. egui's
     // `vertical_centered` only centers horizontally, so the steps hugged the
     // top; an Area pinned to the window centre carries the whole block.
-    egui::Area::new(egui::Id::new("onboarding"))
+    egui::Area::new(egui::Id::unique("onboarding"))
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ui.ctx(), |ui| {
             ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
@@ -219,7 +219,7 @@ pub fn render(app: &mut App, ui: &mut egui::Ui) {
                                         .clicked()
                                     {
                                         pick_lang = Some(code.to_string());
-                                        ui.close_menu();
+                                        ui.close();
                                     }
                                 }
                             });
@@ -230,7 +230,7 @@ pub fn render(app: &mut App, ui: &mut egui::Ui) {
                                     if ui.button(tr(&app.config, &format!("theme_{th}"))).clicked()
                                     {
                                         pick_theme = Some(th.to_string());
-                                        ui.close_menu();
+                                        ui.close();
                                     }
                                 }
                             });
@@ -404,7 +404,7 @@ pub fn render(app: &mut App, ui: &mut egui::Ui) {
         });
     // Navigation sits at a fixed offset below the centre so it does not jump
     // when a step's content is taller or shorter.
-    egui::Area::new(egui::Id::new("onboarding-nav"))
+    egui::Area::new(egui::Id::unique("onboarding-nav"))
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 120.0])
         .show(ui.ctx(), |ui| {
             ui.horizontal(|ui| {
