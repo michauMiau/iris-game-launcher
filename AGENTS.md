@@ -1,19 +1,11 @@
-# Iris Launcher Agents file
-
 Iris launcher is a replacement for the headset vendor desktop app.
 It is meant to launch, download and manage PCVR games owned in the vendor store library.
-It is NOT meant to stream games, configure VR on Linux or anything like that.
+It is NOT meant to stream games to a HMD, configure VR or anything like that.
 It HAS to be lightweight, and run both on Windows and Linux.
 
 ## The Architecture
 
-Both platforms (Windows, Linux) share the same components:
-
-- Store client: fetches the owned game list through the account session, downloads PCBinary builds, re-verifies them, keeps the library grid and the per-game page (Install / Play / Stop, ⋯ menu, import folder).
-- Fetch machinery (`launcher/src/fetcher.rs`): content-length verified downloads, resume with Range, zip unpack that refuses truncated archives, GitHub release fetchers for Proton builds and MelonLoader assets.
-- Auth/session layer (`launcher/src/auth.rs`): token handling (masked in UI, reveal / write-to-disk / forget), `launcher.log`, truncated at startup.
-- UI core: themes, EN/PL i18n tables (`launcher/src/i18n.rs`), Proton version popup, launch-option radios, Running state with Stop.
-- The Shim, described below.
+Both platforms (Windows, Linux) share the same components with some differences, to understand them look at the code.
 
 ### The Shim (what makes this special and allows running games without any vendor software)
 
@@ -65,13 +57,12 @@ Games launch through `proton waitforexitandrun` with `STEAM_COMPAT_DATA_PATH`, `
 
 Windows launches the game exe directly, no wine. The launcher places the same platform shim beside the exe and the translation DLL as `LibOVRRT64_1.dll` beside it too. That alone is not enough on Windows: the Unity headset plugin resolves LibOVR from the vendor runtime install folder (its log names `...Support/oculus-runtime/LibOVRRTImpl64_1.dll`), so beside-exe copies never redirect it. The launcher therefore swaps the runtime folder itself, `LibOVRRT64_1.dll` and `LibOVRRTImpl64_1.dll`, with the translation layer through one elevated PowerShell script. UAC is asked once per machine, the originals are backed up to `iris-runtime-backup`, and Settings has a Restore button to put them back. That swap is the headset link slot takeover: every plugin game on the machine reaches SteamVR instead of the vendor service. The launcher also locates Steam (registry `HKLM\SOFTWARE\Valve\Steam`, common folders as fallback), points `XR_RUNTIME_JSON` at SteamVR's manifest, and expects SteamVR to be already running: the launcher never launches vrserver itself, SteamVR owns its desktop handlers. The ReviveNext installer stays available in Settings as the alternative layer (NSIS setup, needs UAC, run via `Start-Process -Verb RunAs`).
 
-## Rules for agents working on this repo
-
-
+## Rules for agents working on this
 
 - Don't save Commit SHAs and package hashes into memory.
 - Build from `launcher/` only. Windows artifacts are built for `x86_64-pc-windows-gnu`; packages are single files (AppImage on Linux, one exe on Windows), no extra containers or side binaries.
-- Keep launches lightweight and truthful: log lines say what actually happened (manifest pointed at, vrserver started or not, swap landed or declined), never promises about live VR sessions.
-- Clean code is preferrable over a wall of comments. Understandable code beats comments; add them only when it is not obvious why something is done that way (traps, ABI quirks, measured facts), never to narrate obvious steps.
+- Keep code modular, not one megafile with 200 functions
+- Clean code is preferrable over a wall of comments. Understandable code beats comments; add them only when it is not obvious why something is done that way (traps, ABI quirks, measured facts)
 - Tests live outside module files: grouped modules in `launcher/src/tests/` (launch, vr, stop, assets, settings, fetcher, auth, i18n), each `use crate::*`. No module file carries `#[test]`; whatever a test needs becomes `pub(crate)`.
-- First run (no config.json yet) matches the desktop: language from locale vars or Windows Locale registry, theme from GTK_THEME / GNOME color-scheme / KDE kdeglobals / Windows AppsUseLightTheme. Unknown system hints fall back to shipped defaults; a malformed existing config also falls back to defaults instead of re-detecting.
+- All user facing strings NEED to have `unslop` or similar skill applied to them
+- This is a public, open source project with real users. Do NOT assume anything you make/change will never be seen by anyone
