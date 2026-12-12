@@ -4329,8 +4329,18 @@ impl App {
                                 // Drop the cached texture so the new art loads.
                                 self.tex_cache.remove(&info.id);
                             }
-                            existing.version = info.version.clone();
-                            existing.version_code = info.version_code;
+                            // Store metadata always refreshes: the cover can
+                            // change and binary_id must point at the current
+                            // download. The installed version must NOT move.
+                            // Writing the store's latest version_code onto an
+                            // old install made update_verdict compare the store
+                            // with itself and always report "no update".
+                            // Only a real install writes version/version_code.
+                            let installed = !existing.install_dir.is_empty() && !existing.partial;
+                            if !installed {
+                                existing.version = info.version.clone();
+                                existing.version_code = info.version_code;
+                            }
                             existing.binary_id = info.binary_id.clone();
                             existing.description = info.description.clone();
                             existing.entitled = existing.entitled || info.entitled;
