@@ -18,10 +18,10 @@ Play all your bought games on Linux and Windows.
 
 ## Is this project SLOP?
 
-While this project has been *vibecoded* (and I'm not proud of it), care has been taken to ensure this project is free of bugs, problems and regressions. 
-This app has been rigorously tested by me, and I'm (mostly) confident of its quality.
+While this project has been *vibecoded* (and I'm not proud of it), I still check it for bugs and regressions.
+I tested it myself and mostly trust the result.
 
-This project has been made entirely using local, open-weight models run on my own modest hardware. 
+This project was made entirely with local, open-weight models on my own hardware.
 No Claude or ChatGPT here.
 
 

@@ -2,7 +2,7 @@
 
 Games that use OpenXR (like Bonelab) talk to SteamVR directly and work out of the box.
 Games that use the older OVR plugin (like Boneworks) need the vendor runtime, which
-the launcher replaces with its own translator — those are the tricky ones.
+the launcher replaces with its own translator. Those are the tricky ones.
 
 ## Known working (verified)
 

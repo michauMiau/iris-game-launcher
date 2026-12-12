@@ -10,8 +10,8 @@ embeds them via `include_bytes!` and copies them into game directories at launch
 
 Every change lands the same way:
 
-1. `cargo fmt --check` in `launcher/` — no diff allowed.
-2. `cargo test` (Linux host) and the same suite compiled for `x86_64-pc-windows-gnu`, executed under Wine — the Linux pass and the Wine pass are separate by design (they historically diverged; keep both green).
+1. `cargo fmt --check` in `launcher/`. No diff allowed.
+2. `cargo test` (Linux host) and the same suite compiled for `x86_64-pc-windows-gnu`, executed under Wine. The Linux pass and the Wine pass are separate by design (they historically diverged; keep both green).
 3. `cargo clippy --quiet` for both targets must print **zero** warnings.
 4. Release builds for both targets.
 5. If you touch a shim crate, rebuild its DLL and copy it into `assets/`; the embedded-bytes test in `tests/assets.rs` guards that copy from drifting. CI rebuilds the shims on every `main` push, so a forgotten copy is caught there too.
@@ -21,8 +21,9 @@ Then: `git commit`, `git push origin main`, CI must be green.
 ## Tech stack
 
 - **Runtime**: Rust, `x86_64` for the launcher itself; shim DLLs target `x86_64-pc-windows-gnu`.
-- **UI**: iced (native Rust GUI, no webviews).
-- **Packaging**: AppImage (Linux), one exe (Windows). `bash pkg-iris.sh` builds both in `dist/`.
+- **UI**: egui (native Rust GUI, no webviews).
+- **Packaging**: AppImage (Linux), one exe (Windows). CI builds the binaries as artifacts;
+  the AppImage, Windows zip and zsync file are assembled by hand into `dist/`.
 - **Tests**: Rust unit tests in `launcher/src/tests/` (launch, vr, stop, assets, settings, fetcher, auth, i18n), Wine-translated pass through the exact same binaries CI runs.
 
 ## Repository layout
@@ -40,13 +41,13 @@ AGENTS.md          agent-facing architecture + build instructions (same short te
 
 ## Contributing a language
 
-The localizations for the project live in `launcher/languages/` — one file per language
+The localizations for the project live in `launcher/languages/`, one file per language
 (e.g. `launcher/languages/en.rs`, `launcher/languages/pl.rs`), each exporting a
 `pub(crate) const` table of key/value pairs. `launcher/src/i18n.rs` includes them.
 Adding a language: copy an existing file, translate, add a variant to `Lang` and a parse
 arm, and wire it into `text()`. New keys go into every language table; the i18n
 completeness tests catch a missing row.
-Keep translations short and in the existing tone — user-facing strings only; internal log lines stay in English.
+Keep translations short and in the existing tone. User-facing strings only; internal log lines stay in English.
 
 ## Working on the shims
 
@@ -59,7 +60,7 @@ Both shims follow the same discipline:
 - **Logging never aborts the game**: trace writes must never panic across the FFI boundary; an
   unwritable log path is silently off.
 - **Re-vendor after every shim change**: rebuild, copy to `assets/*.dll`, run `cargo test` in
-  `launcher/` — the embedded-bytes test catches drift.
+  `launcher/`. The embedded-bytes test catches drift.
 
 ## Conventions
 
@@ -73,6 +74,6 @@ Both shims follow the same discipline:
 ## Updating the compatibility list
 
 `docs/game-compatibility.md` tracks per-title status. A row moves only against a live run on
-the user's box — title, VR path used, exact symptom when it fails, and which log proved it.
+the user's box: title, VR path used, exact symptom when it fails, and which log proved it.
 Never promote a row to "verified" on a stub or a local-only check. The OVRPlugin rows stay
 **experimental** until a captured VR session exists.
