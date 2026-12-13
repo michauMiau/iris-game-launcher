@@ -30,10 +30,13 @@ const PROFILE_TOKEN_APP_ID: &str = "1582076955407037";
 fn agent() -> &'static ureq::Agent {
     static A: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
     A.get_or_init(|| {
-        ureq::AgentBuilder::new()
-            .timeout_connect(std::time::Duration::from_secs(10))
-            .timeout_read(std::time::Duration::from_secs(30))
-            .build()
+        ureq::Agent::new_with_config(
+            ureq::Agent::config_builder()
+                .timeout_connect(Some(std::time::Duration::from_secs(10)))
+                .timeout_per_read(Some(std::time::Duration::from_secs(30)))
+                .http_status_as_error(false)
+                .build(),
+        )
     })
 }
 
@@ -83,14 +86,13 @@ fn post_json(url: &str, body: serde_json::Value) -> Result<serde_json::Value, St
     let payload = serde_json::to_string(&body).map_err(|e| format!("json encode: {e}"))?;
     // The vendor surfaces JSON error bodies on non-2xx statuses (e.g. 500 +
     // {"error":{...}} on blob decrypt failures), so read those bodies too.
-    let resp = match agent()
+    let mut resp = match agent()
         .post(url)
-        .set("Content-Type", "application/json")
-        .set("User-Agent", "Mozilla/5.0")
-        .send(std::io::Cursor::new(payload.clone().into_bytes()))
+        .header("Content-Type", "application/json")
+        .header("User-Agent", "Mozilla/5.0")
+        .send(payload.clone())
     {
         Ok(r) => r,
-        Err(ureq::Error::Status(_code, r)) => r,
         Err(e) => {
             log_line(&format!("POST {url} transport error: {e}"));
             return Err(format!("{url}: {e}"));
@@ -98,7 +100,7 @@ fn post_json(url: &str, body: serde_json::Value) -> Result<serde_json::Value, St
     };
     let status = resp.status();
     let mut text = String::new();
-    resp.into_reader()
+    resp.body_mut().as_reader()
         .read_to_string(&mut text)
         .map_err(|e| format!("read body from {url}: {e}"))?;
     // Minted profile tokens come back in the response body; never let them
@@ -118,14 +120,13 @@ fn post_json(url: &str, body: serde_json::Value) -> Result<serde_json::Value, St
 }
 
 fn post_form(url: &str, body: &str) -> Result<serde_json::Value, String> {
-    let resp = match agent()
+    let mut resp = match agent()
         .post(url)
-        .set("Content-Type", "application/x-www-form-urlencoded")
-        .set("User-Agent", "Mozilla/5.0")
-        .send_string(body)
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .header("User-Agent", "Mozilla/5.0")
+        .send(body)
     {
         Ok(r) => r,
-        Err(ureq::Error::Status(_code, r)) => r,
         Err(e) => {
             log_line(&format!("POST {url} transport error: {e}"));
             return Err(format!("{url}: {e}"));
@@ -133,7 +134,7 @@ fn post_form(url: &str, body: &str) -> Result<serde_json::Value, String> {
     };
     let status = resp.status();
     let mut text = String::new();
-    resp.into_reader()
+    resp.body_mut().as_reader()
         .read_to_string(&mut text)
         .map_err(|e| format!("read body from {url}: {e}"))?;
     // The request body carries the login token and login code, the response
@@ -197,12 +198,20 @@ pub fn start_login() -> Result<(String, String, String), String> {
     ))
 }
 
+pub(crate) fn hex_digest(bytes: &[u8]) -> String {
+    let mut s = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        s.push_str(&format!("{b:02x}"));
+    }
+    s
+}
+
 /// True when the callback token param matches sha256(native_sso_token)[..16],
 /// i.e. the callback really came from a login this app started.
 pub fn callback_token_matches(native_sso_token: &str, token_param: &str) -> bool {
     let mut hasher = Sha256::new();
     hasher.update(native_sso_token.as_bytes());
-    let hex = format!("{:x}", hasher.finalize());
+    let hex = hex_digest(&hasher.finalize());
     let t16 = &hex[..16];
     if token_param.len() != 16 {
         return false;

@@ -498,7 +498,7 @@ pub fn render(app: &mut App, ui: &mut egui::Ui) {
                 } else {
                     std::path::PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".into()))
                 };
-                app.dir_popup = Some((start, DirTarget::Import));
+                app.pick_dir(start, DirTarget::Import);
             }
             #[cfg(target_os = "linux")]
             Action::SteamAddAll => steam_shortcuts::add_installed(app),

@@ -13,7 +13,7 @@ fn intact_files_are_reused_and_partial_ones_are_not() {
     let sha = |bytes: &[u8]| {
         let mut h = Sha256::new();
         h.update(bytes);
-        format!("{:x}", h.finalize())
+        crate::auth::hex_digest(&h.finalize())
     };
     let good = sha(b"hello world");
     assert_eq!(file_sha256(&path).unwrap(), good);
@@ -54,7 +54,7 @@ fn verify_files_passes_and_fails() {
     let sha = |bytes: &[u8]| {
         let mut h = Sha256::new();
         h.update(bytes);
-        format!("{:x}", h.finalize())
+        crate::auth::hex_digest(&h.finalize())
     };
     let hashes = serde_json::json!({
         "a.txt": {"sha256": sha(b"hello"), "size": 5},
@@ -74,9 +74,9 @@ fn verify_files_passes_and_fails() {
 /// survive and that a broken archive is rejected, not silently ignored.
 #[test]
 fn unpack_zip_keeps_nested_paths_and_rejects_garbage() {
-    use zip::write::{FileOptions, ZipWriter};
+    use zip::write::{FileOptions, SimpleFileOptions, ZipWriter};
     use zip::CompressionMethod;
-    let opts = FileOptions::default().compression_method(CompressionMethod::Stored);
+    let opts: SimpleFileOptions = FileOptions::default().compression_method(CompressionMethod::Stored);
     let mut w = ZipWriter::new(std::io::Cursor::new(Vec::new()));
     w.start_file("MelonLoader/version.dll", opts).unwrap();
     std::io::Write::write_all(&mut w, b"dummy").unwrap();
@@ -139,7 +139,7 @@ fn segment_shorter_than_header_rejects_and_valid_segment_decodes() {
     encoder.finish().unwrap();
     let mut hasher = sha2::Sha256::new();
     hasher.update(&payload);
-    let sha = format!("{:x}", hasher.finalize());
+    let sha = crate::auth::hex_digest(&hasher.finalize());
     let mut blob = vec![0xAA, 0xBB];
     blob.extend_from_slice(&payload);
     assert_eq!(
@@ -154,7 +154,7 @@ fn segment_shorter_than_header_rejects_and_valid_segment_decodes() {
     // deflate payload (measured 2026-10-24). That rule must also pass.
     let mut h = sha2::Sha256::new();
     h.update(b"hello world");
-    let chunk_sha = format!("{:x}", h.finalize());
+    let chunk_sha = crate::auth::hex_digest(&h.finalize());
     assert_eq!(
         decode_segment(&blob, &chunk_sha, "game.exe").unwrap(),
         b"hello world"

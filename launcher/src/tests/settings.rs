@@ -331,7 +331,6 @@ fn index_keyed_popups_reset_when_library_shrinks() {
         steam_added: false,
     });
     app.tweak_popup = Some(1);
-    app.custom_pick = Some(1);
     #[cfg(not(target_os = "windows"))]
     {
         app.game_proton_popup = Some(1);
@@ -356,7 +355,6 @@ fn index_keyed_popups_reset_when_library_shrinks() {
         app.tweak_popup.is_none(),
         "tweak popup must not point at a shifted index"
     );
-    assert!(app.custom_pick.is_none(), "custom pick must reset too");
     #[cfg(not(target_os = "windows"))]
     {
         assert!(app.game_proton_popup.is_none());

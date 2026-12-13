@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 pub(crate) use sha2::{Digest, Sha256};
+use crate::auth::hex_digest;
 use std::io::Read;
 use std::path::Path;
 
@@ -17,47 +18,48 @@ pub const STORE_TOKEN: &str = "OC|1076686279105243|";
 fn agent() -> &'static ureq::Agent {
     static A: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
     A.get_or_init(|| {
-        ureq::AgentBuilder::new()
-            .timeout_connect(std::time::Duration::from_secs(10))
-            .timeout_read(std::time::Duration::from_secs(30))
-            .build()
+        ureq::Agent::new_with_config(
+            ureq::Agent::config_builder()
+                .timeout_connect(Some(std::time::Duration::from_secs(10)))
+                .timeout_per_read(Some(std::time::Duration::from_secs(30)))
+                .http_status_as_error(false)
+                .build(),
+        )
     })
 }
 
 fn post_json(url: &str, body: &str) -> Result<Value, String> {
-    match agent()
+    // http_status_as_error(false) keeps 4xx/5xx as Ok so the store's own
+    // JSON error body stays readable; the status is checked explicitly below.
+    let mut resp = agent()
         .post(url)
-        .set("Content-Type", "application/json")
-        .set("TE", "Trailers")
-        .set("User-Agent", UA)
-        .send_string(body)
-    {
-        Ok(resp) => {
-            let mut text = String::new();
-            resp.into_reader()
-                .read_to_string(&mut text)
-                .map_err(|e| format!("read: {e}"))?;
-            serde_json::from_str(&text)
-                .map_err(|e| format!("json: {e}: {}", text.chars().take(200).collect::<String>()))
-        }
-        Err(ureq::Error::Status(code, resp)) => {
-            let mut text = String::new();
-            resp.into_reader().read_to_string(&mut text).ok();
-            // Never dump raw store JSON into a UI status: it can carry the
-            // access token. Show the store's own message, or a plain refusal.
-            let msg = serde_json::from_str::<Value>(&text)
-                .ok()
-                .and_then(|v| {
-                    v.get("error")
-                        .and_then(|e| e.get("message"))
-                        .and_then(|m| m.as_str())
-                        .map(|s| s.to_string())
-                })
-                .unwrap_or_else(|| format!("the store refused the request (code {code})"));
-            Err(msg)
-        }
-        Err(e) => Err(format!("request failed: {e}")),
+        .header("Content-Type", "application/json")
+        .header("TE", "Trailers")
+        .header("User-Agent", UA)
+        .send(body)
+        .map_err(|e| format!("request failed: {e}"))?;
+    let status = resp.status().as_u16();
+    let mut text = String::new();
+    resp.body_mut()
+        .as_reader()
+        .read_to_string(&mut text)
+        .map_err(|e| format!("read: {e}"))?;
+    if !(200..300).contains(&status) {
+        // Never dump raw store JSON into a UI status: it can carry the
+        // access token. Show the store's own message, or a plain refusal.
+        let msg = serde_json::from_str::<Value>(&text)
+            .ok()
+            .and_then(|v| {
+                v.get("error")
+                    .and_then(|e| e.get("message"))
+                    .and_then(|m| m.as_str())
+                    .map(|s| s.to_string())
+            })
+            .unwrap_or_else(|| format!("the store refused the request (code {status})"));
+        return Err(msg);
     }
+    serde_json::from_str(&text)
+        .map_err(|e| format!("json: {e}: {}", text.chars().take(200).collect::<String>()))
 }
 
 /// POST graph.oculus.com/graphql with a persisted doc_id. The old template
@@ -346,11 +348,26 @@ pub fn owned_apps(bearer: &str, max_apps: usize) -> Result<Vec<AppInfo>, String>
     Ok(owned)
 }
 
+/// ureq 3 with http_status_as_error(false) returns 4xx/5xx as Ok, so the
+/// status has to be checked at each call site. The store URL carries the
+/// login token, so only the code is shown to the user.
+fn http_status_err(resp: &ureq::http::Response<ureq::Body>) -> Option<String> {
+    let code = resp.status().as_u16();
+    if (200..300).contains(&code) {
+        return None;
+    }
+    Some(if code == 401 || code == 403 {
+        "the store refused the session (sign in again)".to_string()
+    } else {
+        format!("the store answered with code {code}")
+    })
+}
+
 /// Error text without the URL: store URLs carry the login token.
 fn store_err(e: ureq::Error) -> String {
     match e {
-        ureq::Error::Status(code, _) => format!("the store answered with code {code}"),
-        ureq::Error::Transport(_) => "the connection to the store failed".to_string(),
+        ureq::Error::StatusCode(code) => format!("the store answered with code {code}"),
+        _ => "the connection to the store failed".to_string(),
     }
 }
 
@@ -375,12 +392,12 @@ pub fn fetch_bytes_watch(
         if stop.load(Relaxed) {
             return Err("download cancelled".into());
         }
-        let mut req = agent().get(url).set("User-Agent", UA);
+        let mut req = agent().get(url).header("User-Agent", UA);
         let resuming = !buf.is_empty();
         if resuming {
-            req = req.set("Range", &format!("bytes={}-", buf.len()));
+            req = req.header("Range", &format!("bytes={}-", buf.len()));
         }
-        let resp = match req.call() {
+        let mut resp = match req.call() {
             Ok(r) => r,
             // A transport blip on a retry is not the download's verdict: the
             // loop re-attempts and the final error after all tries stays
@@ -405,7 +422,9 @@ pub fn fetch_bytes_watch(
             buf.clear();
         }
         let part = resp
-            .header("content-length")
+            .headers()
+            .get("content-length")
+            .and_then(|v| v.to_str().ok())
             .and_then(|v| v.parse::<u64>().ok())
             .unwrap_or(0);
         if buf.is_empty() {
@@ -416,7 +435,7 @@ pub fn fetch_bytes_watch(
         if buf.is_empty() {
             buf.reserve(total as usize);
         }
-        let mut reader = resp.into_reader();
+        let mut reader = resp.body_mut().as_reader();
         let mut chunk = [0u8; 64 * 1024];
         loop {
             if stop.load(Relaxed) {
@@ -452,20 +471,23 @@ pub fn fetch_bytes_watch(
 
 fn fetch_bytes(url: &str, bearer: &str) -> Result<Vec<u8>, String> {
     let bearer = bearer.trim();
-    let mut req = agent().get(url).set("User-Agent", UA);
+    let mut req = agent().get(url).header("User-Agent", UA);
     if !bearer.is_empty() {
         let auth = if bearer.starts_with("Bearer ") {
             bearer.to_string()
         } else {
             format!("Bearer {bearer}")
         };
-        req = req.set("Authorization", &auth);
+        req = req.header("Authorization", &auth);
     }
     // ureq's error Display includes the full URL, and these URLs embed the
     // login token — never let the URL into user-facing text.
-    let resp = req.call().map_err(store_err)?;
+    let mut resp = req.call().map_err(store_err)?;
+    if let Some(err) = http_status_err(&resp) {
+        return Err(err);
+    }
     let mut buf = Vec::new();
-    resp.into_reader()
+    resp.body_mut().as_reader()
         .read_to_end(&mut buf)
         .map_err(|e| format!("cdn read: {e}"))?;
     Ok(buf)
@@ -477,13 +499,16 @@ pub fn download_cover(url: &str, dest: &Path) -> Result<(), String> {
     } else {
         url.to_string()
     };
-    let resp = agent()
+    let mut resp = agent()
         .get(&url)
-        .set("User-Agent", "Mozilla/5.0")
+        .header("User-Agent", "Mozilla/5.0")
         .call()
         .map_err(|e| format!("cover request: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("cover request failed (code {})", resp.status().as_u16()));
+    }
     let mut buf = Vec::new();
-    resp.into_reader()
+    resp.body_mut().as_reader()
         .read_to_end(&mut buf)
         .map_err(|e| format!("cover read: {e}"))?;
     std::fs::write(dest, buf).map_err(|e| format!("cover write: {e}"))
@@ -500,7 +525,10 @@ fn fetch_manifest(bearer: &str, binary_id: &str) -> Result<Value, String> {
         crate::auth::log_line(&format!("fetcher: manifest zip unreadable: {e}"));
         "the store's file list was unreadable".to_string()
     })?;
-    let names: Vec<String> = reader.file_names().map(|s| s.to_string()).collect();
+    let names: Vec<String> = reader
+        .file_names()
+        .map(|s| s.map(|n| n.to_string()).map_err(|e| e.to_string()))
+        .collect::<Result<Vec<_>, _>>()?;
     for name in names {
         if name.ends_with(".json") {
             let mut f = reader
@@ -551,13 +579,16 @@ pub fn account_id(bearer: &str) -> Result<u64, String> {
 /// URL, parse the JSON body. store_err keeps the token-bearing URL out of
 /// error text.
 fn rest_get(url: &str) -> Result<Value, String> {
-    let resp = agent()
+    let mut resp = agent()
         .get(url)
-        .set("User-Agent", UA)
+        .header("User-Agent", UA)
         .call()
         .map_err(store_err)?;
+    if let Some(err) = http_status_err(&resp) {
+        return Err(err);
+    }
     let text = resp
-        .into_string()
+        .body_mut().read_to_string()
         .map_err(|_| "the store response could not be read".to_string())?;
     serde_json::from_str(&text).map_err(|_| "the store response was not valid JSON".to_string())
 }
@@ -627,15 +658,18 @@ pub fn github_releases(
     let url = format!("https://api.github.com/repos/{repo}/releases?per_page=15");
     let req = agent()
         .get(&url)
-        .set("User-Agent", "iris-launcher/0.1")
+        .header("User-Agent", "iris-launcher/0.1")
         .call();
     // Never surface ureq's raw debug text ("HTTP error status code: 403, …").
-    let resp = req.map_err(|e| match e {
-        ureq::Error::Status(code, _) => format!("GitHub refused the version list (code {code})"),
-        ureq::Error::Transport(_) => "GitHub could not be reached".to_string(),
+    let mut resp = req.map_err(|e| match e {
+        ureq::Error::StatusCode(code) => format!("GitHub refused the version list (code {code})"),
+        _ => "GitHub could not be reached".to_string(),
     })?;
+    if !resp.status().is_success() {
+        return Err(format!("GitHub refused the version list (code {})", resp.status().as_u16()));
+    }
     let mut s = String::new();
-    resp.into_reader()
+    resp.body_mut().as_reader()
         .read_to_string(&mut s)
         .map_err(|e| format!("github read: {e}"))?;
     let body: Value = serde_json::from_str(&s).map_err(|e| format!("github json: {e}"))?;
@@ -834,7 +868,11 @@ pub fn unpack_zip(bytes: Vec<u8>, dest_dir: &Path) -> Result<(), String> {
         zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| format!("asset zip: {e}"))?;
     for i in 0..reader.len() {
         let mut f = reader.by_index(i).map_err(|e| format!("zip entry: {e}"))?;
-        let name = f.mangled_name();
+        // enclosed_name rejects ../ and absolute paths, so an archive cannot
+        // write outside dest_dir. zip 9 returns it as Option.
+        let Some(name) = f.enclosed_name() else {
+            continue;
+        };
         if name.as_os_str().is_empty() {
             continue;
         }
@@ -886,8 +924,8 @@ pub(crate) fn decode_segment(blob: &[u8], sha: &str, key: &str) -> Result<Vec<u8
     h_payload.update(payload);
     let mut h_chunk = Sha256::new();
     h_chunk.update(&chunk);
-    let payload_sha = format!("{:x}", h_payload.finalize());
-    let chunk_sha = format!("{:x}", h_chunk.finalize());
+    let payload_sha = hex_digest(&h_payload.finalize());
+    let chunk_sha = hex_digest(&h_chunk.finalize());
     if payload_sha != sha && chunk_sha != sha {
         return Err(format!("checksum mismatch for {key} — download again"));
     }
@@ -1009,7 +1047,7 @@ pub fn download_binary(
         hashes.insert(
             rel,
             serde_json::json!({
-                "sha256": format!("{:x}", file_hasher.finalize()),
+                "sha256": hex_digest(&file_hasher.finalize()),
                 "size": entry["size"].as_u64().unwrap_or(0),
             }),
         );
@@ -1070,7 +1108,7 @@ pub(crate) fn file_sha256(path: &std::path::Path) -> Result<String, String> {
         }
         hasher.update(&buf[..n]);
     }
-    Ok(format!("{:x}", hasher.finalize()))
+    Ok(hex_digest(&hasher.finalize()))
 }
 
 /// A file on disk may be reused (not re-downloaded) only when the stored

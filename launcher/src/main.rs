@@ -442,10 +442,8 @@ struct App {
     /// Three-dot icon for the game-page options menu. egui's bundled font has
     /// no `⋯` glyph (it rendered as an empty box), so the dots are pixels.
     dots_tex: Option<egui::TextureHandle>,
-    /// Folder chooser popup, with what it writes into when "Use this folder".
-    dir_popup: Option<(std::path::PathBuf, DirTarget)>,
-    /// Game whose folder is being browsed for an extra exe to run in the prefix.
-    custom_pick: Option<usize>,
+    /// Achievements collapsed to the first few until the player expands them.
+    ach_show_all: bool,
     /// GitHub release lists (Proton GE / MelonLoader) and install slots.
     rel_slot: Slot<Vec<(String, String, String)>>,
     rel_repo: String,
@@ -1693,156 +1691,17 @@ fn revive_server_start(ovr_server: &str) -> Option<u32> {
     cmd.spawn().ok().map(|c| c.id())
 }
 
-/// Every .exe in a game folder, minus compatibility junk.
-fn exe_files(dir: &Path) -> Vec<std::path::PathBuf> {
-    let mut out: Vec<std::path::PathBuf> = Vec::new();
-    let mut stack: Vec<std::path::PathBuf> = vec![dir.to_path_buf()];
-    while let Some(d) = stack.pop() {
-        let Ok(rd) = std::fs::read_dir(&d) else {
-            continue;
-        };
-        for e in rd.flatten() {
-            let fp = e.path();
-            if fp.is_dir() {
-                let name = fp
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .to_lowercase();
-                if name.contains("wine")
-                    || name.contains("proton")
-                    || name.contains("compatibility")
-                {
-                    continue;
-                }
-                stack.push(fp);
-                continue;
-            }
-            if !fp.extension().map(|x| x == "exe").unwrap_or(false) {
-                continue;
-            }
-            let n = fp
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .to_lowercase();
-            if n.contains("crashhandler")
-                || n.contains("setup")
-                || n.contains("wine")
-                || n.contains("proton")
-            {
-                continue;
-            }
-            out.push(fp);
-        }
+/// Native folder/file dialog via rfd (GTK/portal on Linux, Win32 on Windows).
+/// None means the user cancelled. No in-app fallback: rfd is on both targets.
+fn system_pick(start: &Path, want_dir: bool) -> Option<PathBuf> {
+    let mut dialog = rfd::FileDialog::new();
+    if start.is_dir() {
+        dialog = dialog.set_directory(start);
     }
-    out.sort();
-    out
-}
-
-/// Ask the desktop's own folder/file picker (GNOME, KDE, Yad, PowerShell on
-/// Windows). Returns Some(Some(path)) when a path was chosen, Some(None)
-/// when a dialog opened and the user cancelled it, and None when no dialog
-/// tool exists here so the caller falls back to the built-in chooser.
-fn system_pick(start: &Path, want_dir: bool) -> Option<Option<PathBuf>> {
-    #[cfg(target_os = "windows")]
-    {
-        // PowerShell's WinForms dialogs are the real Windows dialogs.
-        let script = if want_dir {
-            format!(
-                "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.SelectedPath = '{}'; if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ Write-Output $d.SelectedPath }}",
-                start.display()
-            )
-        } else {
-            format!(
-                "Add-Type -AssemblyName System.Windows.Forms; $o = New-Object System.Windows.Forms.OpenFileDialog; $o.InitialDirectory = '{}'; $o.Filter = 'Executable files (*.exe)|*.exe|All files (*.*)|*.*'; if ($o.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {{ Write-Output $o.FileName }}",
-                start.display()
-            )
-        };
-        let out = match auth::quiet_powershell(&script) {
-            Ok(o) => o,
-            Err(_) => return None,
-        };
-        let text = String::from_utf8_lossy(&out.stdout);
-        let Some(picked) = text.lines().map(|l| l.trim()).find(|l| !l.is_empty()) else {
-            return Some(None); // dialog ran, nothing chosen (cancelled)
-        };
-        let path = PathBuf::from(picked);
-        if want_dir {
-            if path.is_dir() {
-                Some(Some(path))
-            } else {
-                Some(None)
-            }
-        } else {
-            if path.is_file() {
-                Some(Some(path))
-            } else {
-                Some(None)
-            }
-        }
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        // GNOME (zenity), KDE (kdialog), Yad. Each prints the chosen path.
-        let tries: Vec<(&str, Vec<String>)> = if want_dir {
-            vec![
-                (
-                    "zenity",
-                    vec![
-                        "--file-selection".into(),
-                        "--directory".into(),
-                        "--title=Choose a folder".into(),
-                    ],
-                ),
-                (
-                    "kdialog",
-                    vec!["--getexistingdirectory".into(), start.display().to_string()],
-                ),
-                (
-                    "yad",
-                    vec!["--directory".into(), "--title=Choose a folder".into()],
-                ),
-            ]
-        } else {
-            vec![
-                (
-                    "zenity",
-                    vec!["--file-selection".into(), "--title=Choose a file".into()],
-                ),
-                (
-                    "kdialog",
-                    vec![
-                        "--getopenfilename".into(),
-                        start.display().to_string(),
-                        "*.exe|Executables".into(),
-                    ],
-                ),
-                ("yad", vec!["--file".into(), "--title=Choose a file".into()]),
-            ]
-        };
-        for (tool, args) in tries {
-            // A missing tool must not abort the chain: zenity absent on
-            // Fedora/KDE boxes used to kill the native picker at the first
-            // spawn and silently fall to the built-in chooser.
-            let out = match std::process::Command::new(tool).args(&args).output() {
-                Ok(o) => o,
-                Err(_) => continue,
-            };
-            if !out.status.success() {
-                return Some(None); // dialog opened; user cancelled or closed it
-            }
-            let text = String::from_utf8_lossy(&out.stdout);
-            let Some(picked) = text.lines().map(|l| l.trim()).find(|l| !l.is_empty()) else {
-                return Some(None);
-            };
-            let path = PathBuf::from(picked);
-            if (want_dir && path.is_dir()) || (!want_dir && path.is_file()) {
-                return Some(Some(path));
-            }
-            return Some(None);
-        }
-        None
+    if want_dir {
+        dialog.pick_folder()
+    } else {
+        dialog.pick_file()
     }
 }
 
@@ -1886,7 +1745,19 @@ fn apply_theme(ctx: &egui::Context, theme: &str) {
             v.selection.stroke = egui::Stroke::new(1.0_f32, hint);
             ctx.set_visuals(v);
         }
-        _ => ctx.set_visuals(egui::Visuals::dark()),
+        _ => {
+            let mut v = egui::Visuals::dark();
+            // egui 0.38 made the dark background nearly black. Keep the
+            // slates of the old shipped look so panels stay distinct.
+            v.window_fill = egui::Color32::from_gray(40);
+            v.panel_fill = egui::Color32::from_gray(48);
+            v.faint_bg_color = egui::Color32::from_gray(56);
+            v.extreme_bg_color = egui::Color32::from_gray(32);
+            v.widgets.noninteractive.bg_fill = egui::Color32::from_gray(48);
+            v.widgets.inactive.bg_fill = egui::Color32::from_gray(64);
+            v.widgets.hovered.bg_fill = egui::Color32::from_gray(80);
+            ctx.set_visuals(v);
+        }
     }
 }
 
@@ -2901,8 +2772,7 @@ impl App {
             logo_tex: None,
             logo_aspect: 1.0,
             dots_tex: None,
-            dir_popup: None,
-            custom_pick: None,
+            ach_show_all: false,
             rel_slot: std::sync::Arc::new(std::sync::Mutex::new(None)),
             rel_repo: String::new(),
             pending_repo: Vec::new(),
@@ -3542,7 +3412,6 @@ impl App {
                         {
                             self.game_proton_popup = None;
                         }
-                        self.custom_pick = None;
                         self.selected = 0;
                         self.selected_branch = 0;
                     }
@@ -4387,7 +4256,6 @@ impl App {
                         {
                             self.game_proton_popup = None;
                         }
-                        self.custom_pick = None;
                         self.selected = 0;
                         self.selected_branch = 0;
                         auth::log_line(&format!("dropped {dropped} entries with no PC build"));
@@ -5797,52 +5665,45 @@ impl App {
     /// Prefer the desktop's own folder dialog; fall back to the built-in
     /// chooser only when no system dialog exists on this machine.
     fn pick_dir(&mut self, start: PathBuf, target: DirTarget) {
-        match system_pick(&start, true) {
-            Some(Some(path)) => {
-                let text = path.display().to_string();
-                match target {
-                    DirTarget::Install => {
-                        if let Some(pp) = self.install_prompt.as_mut() {
-                            pp.dir = text.clone();
-                        }
-                    }
-                    DirTarget::DownloadDir => {
-                        self.config.download_dir = text.clone();
-                        self.save_config();
-                    }
-                    #[cfg(not(target_os = "windows"))]
-                    DirTarget::ProtonDirs => {
-                        let line = text.clone();
-                        if !self.config.proton_dirs.iter().any(|d| d == &line) {
-                            self.config.proton_dirs.push(line.clone());
-                            self.save_config();
-                            self.status = i18n::fill(
-                                &tr(&self.config, "proton_dir_added"),
-                                &[("path", &short_path(&line))],
-                            );
-                        } else {
-                            self.status = tr(&self.config, "proton_dir_known");
-                        }
-                    }
-                    DirTarget::PrefixDir => {
-                        self.config.prefix_dir = text.clone();
-                        self.save_config();
-                    }
-                    DirTarget::Import => {
-                        self.import_folder(path.clone());
-                        return;
+        let Some(path) = system_pick(&start, true) else {
+            self.status = "folder choice cancelled".into();
+            return;
+        };
+        let text = path.display().to_string();
+        match target {
+                DirTarget::Install => {
+                    if let Some(pp) = self.install_prompt.as_mut() {
+                        pp.dir = text.clone();
                     }
                 }
-                self.status = format!("folder set to {text}");
+                DirTarget::DownloadDir => {
+                    self.config.download_dir = text.clone();
+                    self.save_config();
+                }
+                #[cfg(not(target_os = "windows"))]
+                DirTarget::ProtonDirs => {
+                    let line = text.clone();
+                    if !self.config.proton_dirs.iter().any(|d| d == &line) {
+                        self.config.proton_dirs.push(line.clone());
+                        self.save_config();
+                        self.status = i18n::fill(
+                            &tr(&self.config, "proton_dir_added"),
+                            &[("path", &short_path(&line))],
+                        );
+                    } else {
+                        self.status = tr(&self.config, "proton_dir_known");
+                    }
+                }
+                DirTarget::PrefixDir => {
+                    self.config.prefix_dir = text.clone();
+                    self.save_config();
+                }
+                DirTarget::Import => {
+                    self.import_folder(path.clone());
+                    return;
+                }
             }
-            Some(None) => {
-                self.status = "folder choice cancelled".into();
-            }
-            None => {
-                self.status = "no system folder dialog here, using the built-in picker".into();
-                self.dir_popup = Some((start, target));
-            }
-        }
+            self.status = format!("folder set to {text}");
     }
 
     /// Delete installed game files after the confirmation popup.
@@ -5880,18 +5741,11 @@ impl App {
         ui.colored_label(egui::Color32::from_gray(140), text);
     }
 
-    fn danger_header(&self, ui: &mut egui::Ui, text: &str) {
-        ui.colored_label(egui::Color32::from_rgb(190, 110, 110), text);
-    }
 
     /// Dedicated page for one game: art, Play/Install, and the ⋯ menu with
     /// update, verify, browse files, uninstall, versions, MelonLoader and a
     /// per-game Proton choice.
     fn game_page(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, idx: usize) {
-        // The page renders inside a ScrollArea, so ui.available_height() is
-        // unbounded and cannot size the achievement list. The screen rect is
-        // the only stable height; header + controls + status bar take ~210 px.
-        let page_height = ctx.content_rect().height() - 210.0;
         let g = self.store.apps[idx].clone();
         // A half-downloaded folder is not installed: partial games offer
         // Install (which reuses intact files), never Play/Verify/Uninstall-as-installed.
@@ -6057,14 +5911,10 @@ impl App {
                             && ui.button(tr(&self.config, "run_other_exe")).clicked()
                         {
                             let dir = PathBuf::from(&g.install_dir);
-                            match system_pick(&dir, false) {
-                                Some(Some(exe)) => self.run_in_prefix(idx, &exe),
-                                Some(None) => {
-                                    self.status = "exe choice cancelled".into();
-                                }
-                                None => {
-                                    self.custom_pick = Some(idx);
-                                }
+                            if let Some(exe) = system_pick(&dir, false) {
+                                self.run_in_prefix(idx, &exe);
+                            } else {
+                                self.status = "exe choice cancelled".into();
                             }
                             ui.close();
                         }
@@ -6090,17 +5940,30 @@ impl App {
                         }
                     }
                     ui.separator();
-                    self.danger_header(ui, &tr(&self.config, "menu_section_danger"));
-                    // These can drop real game data. Reinstall keeps files but
-                    // redownloads; reset can take the save folder with it.
+                    // These can drop real game data. No "danger zone" label:
+                    // the red text on the actions themselves is the signal.
+                    let danger = egui::Color32::from_rgb(190, 110, 110);
                     ui.add_enabled_ui(!dl_busy && self.installable(idx), |ui| {
-                        if installed && ui.button(tr(&self.config, "reinstall")).clicked() {
+                        if installed
+                            && ui
+                                .button(
+                                    egui::RichText::new(tr(&self.config, "reinstall"))
+                                        .color(danger),
+                                )
+                                .clicked()
+                        {
                             self.open_install();
                             ui.close();
                         }
                     });
                     ui.add_enabled_ui(!dl_busy && !g.install_dir.is_empty(), |ui| {
-                        if ui.button(tr(&self.config, "reset_prefix")).clicked() {
+                        if ui
+                            .button(
+                                egui::RichText::new(tr(&self.config, "reset_prefix"))
+                                    .color(danger),
+                            )
+                            .clicked()
+                        {
                             self.reset_prefix(idx);
                             ui.close();
                         }
@@ -6110,7 +5973,12 @@ impl App {
                     // popup's button always answer "nothing installed".
                     ui.add_enabled_ui(!dl_busy, |ui| {
                         if (installed || !g.install_dir.is_empty())
-                            && ui.button(tr(&self.config, "uninstall")).clicked()
+                            && ui
+                                .button(
+                                    egui::RichText::new(tr(&self.config, "uninstall"))
+                                        .color(danger),
+                                )
+                                .clicked()
                         {
                             self.uninstall_ask = Some(idx);
                             ui.close();
@@ -6146,8 +6014,6 @@ impl App {
                 ui.painter()
                     .rect_filled(rect, 6.0, egui::Color32::from_gray(40));
             }
-            let right_w = ui.available_width();
-            ui.allocate_ui(egui::vec2(right_w, page_height), |ui| {
             ui.vertical(|ui| {
                 // Achievements first, game info below (user request); both
                 // used to stack under the cover with no separation.
@@ -6204,55 +6070,65 @@ impl App {
                         }
                         ui.label(format!("{unlocked}/{total}"));
                     });
-                    // The list takes the room the page actually has; the old
-                    // fixed cap left half the window empty on a tall display.
-                    let list_h = (page_height - 150.0).clamp(180.0, 480.0);
-                    egui::ScrollArea::vertical()
-                        .max_height(list_h)
-                        .show(ui, |ui| {
-                            for a in &ach {
-                                ui.horizontal(|ui| {
-                                    let icon_rect = ui.allocate_response(
-                                        egui::vec2(14.0, 14.0),
-                                        egui::Sense::hover(),
-                                    )
-                                    .rect;
-                                    ui.painter().circle_filled(
-                                        icon_rect.center(),
-                                        5.0,
-                                        if a.unlocked {
-                                            egui::Color32::from_rgb(120, 200, 120)
-                                        } else {
-                                            egui::Color32::from_gray(110)
-                                        },
-                                    );
-                                    let text = if a.description.is_empty() {
-                                        a.api_name.clone()
-                                    } else {
-                                        a.description.clone()
-                                    };
-                                    let label_color = if a.unlocked {
-                                        egui::Color32::from_rgb(120, 200, 120)
-                                    } else {
-                                        egui::Color32::from_gray(150)
-                                    };
-                                    let status = if a.unlocked {
-                                        tr(&self.config, "achievements_unlocked")
-                                    } else {
-                                        tr(&self.config, "achievements_locked")
-                                    };
-                                    let remaining = ui.available_width();
-                                    ui.add_sized(
-                                        [remaining, 0.0],
-                                        egui::Label::new(
-                                            egui::RichText::new(text).color(label_color),
-                                        )
-                                        .wrap(),
-                                    )
-                                    .on_hover_text(status);
-                                });
-                            }
+                    // Show a few rows by default. The full list is opt-in so
+                    // the page reads as a summary, not a wall of locked text.
+                    let shown = if self.ach_show_all {
+                        ach.iter().collect::<Vec<_>>()
+                    } else {
+                        ach.iter().take(3).collect::<Vec<_>>()
+                    };
+                    for a in shown {
+                        ui.horizontal(|ui| {
+                            let icon_rect = ui.allocate_response(
+                                egui::vec2(14.0, 14.0),
+                                egui::Sense::hover(),
+                            )
+                            .rect;
+                            ui.painter().circle_filled(
+                                icon_rect.center(),
+                                5.0,
+                                if a.unlocked {
+                                    egui::Color32::from_rgb(120, 200, 120)
+                                } else {
+                                    egui::Color32::from_gray(110)
+                                },
+                            );
+                            let text = if a.description.is_empty() {
+                                a.api_name.clone()
+                            } else {
+                                a.description.clone()
+                            };
+                            let label_color = if a.unlocked {
+                                egui::Color32::from_rgb(120, 200, 120)
+                            } else {
+                                egui::Color32::from_gray(150)
+                            };
+                            let status = if a.unlocked {
+                                tr(&self.config, "achievements_unlocked")
+                            } else {
+                                tr(&self.config, "achievements_locked")
+                            };
+                            let remaining = ui.available_width();
+                            ui.add_sized(
+                                [remaining, 0.0],
+                                egui::Label::new(
+                                    egui::RichText::new(text).color(label_color),
+                                )
+                                .wrap(),
+                            )
+                            .on_hover_text(status);
                         });
+                    }
+                    if ach.len() > 3 {
+                        let label = if self.ach_show_all {
+                            tr(&self.config, "achievements_show_less")
+                        } else {
+                            tr(&self.config, "achievements_show_all")
+                        };
+                        if ui.button(label).clicked() {
+                            self.ach_show_all = !self.ach_show_all;
+                        }
+                    }
                 }
                 ui.separator();
                 // Release channel moved out of the control row, where it sat
@@ -6279,6 +6155,9 @@ impl App {
                     });
                     ui.separator();
                 }
+                // Push Game info to the lower half: achievements stay a short
+                // summary up top, the footer details sit near the controls.
+                ui.add_space(270.0);
                 // Game info: status, disk usage, last played and the blurb.
                 self.section_header(ui, &tr(&self.config, "game_info_section"));
                 if g.partial {
@@ -6332,15 +6211,14 @@ impl App {
                     );
                 }
             });
-            });
         });
+        ui.add_space(8.0);
         ui.separator();
-        // Controls: Play is the primary action (largest, filled); Reinstall is
-        // secondary; Check updates sits right. The release channel moved to
-        // the info column above.
-        ui.horizontal(|ui| {
+        // Primary action sits on the right with breathing room around it;
+        // Check updates is next to it, not stranded at the window edge.
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_space(28.0);
             let has_token = !self.session.token.is_empty();
-
             let running = self.running_flag.load(std::sync::atomic::Ordering::Relaxed);
             let primary = if running {
                 tr(&self.config, "running")
@@ -6374,29 +6252,28 @@ impl App {
                     }
                 }
             });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let update_desc = self.update_available();
-                let update_btn = if let Some(ref desc) = update_desc {
-                    format!("Update: {desc}")
-                } else if self.ch_inflight {
-                    "Checking updates…".to_string()
-                } else {
-                    tr(&self.config, "check_updates")
-                };
-                ui.add_enabled_ui(has_token && !self.ch_inflight && !self.dl_busy(idx), |ui| {
-                    let resp =
-                        ui.add(egui::Button::new(update_btn).min_size(egui::vec2(140.0, 34.0)));
-                    if resp.clicked() {
-                        if update_desc.is_some() {
-                            self.open_install();
-                        } else {
-                            self.list_channels();
-                        }
+            ui.add_space(12.0);
+            let update_desc = self.update_available();
+            let update_btn = if let Some(ref desc) = update_desc {
+                format!("Update: {desc}")
+            } else if self.ch_inflight {
+                "Checking updates…".to_string()
+            } else {
+                tr(&self.config, "check_updates")
+            };
+            ui.add_enabled_ui(has_token && !self.ch_inflight && !self.dl_busy(idx), |ui| {
+                let resp =
+                    ui.add(egui::Button::new(update_btn).min_size(egui::vec2(140.0, 34.0)));
+                if resp.clicked() {
+                    if update_desc.is_some() {
+                        self.open_install();
+                    } else {
+                        self.list_channels();
                     }
-                    if update_desc.is_none() && !g.branches.is_empty() && !self.ch_inflight {
-                        resp.on_hover_text(tr(&self.config, "update_none"));
-                    }
-                });
+                }
+                if update_desc.is_none() && !g.branches.is_empty() && !self.ch_inflight {
+                    resp.on_hover_text(tr(&self.config, "update_none"));
+                }
             });
         });
     }
@@ -6427,6 +6304,12 @@ fn cover_texture(
 }
 
 impl eframe::App for App {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        // Opaque slate instead of the default transparent black: with a
+        // transparent clear the OS desktop showed through as near-black.
+        [48.0 / 255.0, 48.0 / 255.0, 48.0 / 255.0, 1.0]
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         if self.ctx.is_none() {
@@ -6685,7 +6568,7 @@ impl eframe::App for App {
                                 } else {
                                     PathBuf::from(self.config.prefix_dir.trim())
                                 };
-                                self.dir_popup = Some((start, DirTarget::PrefixDir));
+                                self.pick_dir(start, DirTarget::PrefixDir);
                             }
                         });
                         #[cfg(not(target_os = "windows"))]
@@ -6716,7 +6599,7 @@ impl eframe::App for App {
                                 } else {
                                     PathBuf::from(self.config.download_dir.trim())
                                 };
-                                self.dir_popup = Some((start, DirTarget::DownloadDir));
+                                self.pick_dir(start, DirTarget::DownloadDir);
                             }
                         });
                         if ui.button(tr(&self.config, "import_game")).clicked() {
@@ -6725,7 +6608,7 @@ impl eframe::App for App {
                             } else {
                                 PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".into()))
                             };
-                            self.dir_popup = Some((start, DirTarget::Import));
+                            self.pick_dir(start, DirTarget::Import);
                         }
                         if ui.button(tr(&self.config, "open_download_dir")).clicked() {
                             let dir = PathBuf::from(&self.config.download_dir);
@@ -7423,37 +7306,6 @@ impl eframe::App for App {
                 self.tweak_popup = None;
             }
         }
-        if let Some(idx) = self.custom_pick {
-            let dir = self
-                .store
-                .apps
-                .get(idx)
-                .map(|g| PathBuf::from(&g.install_dir))
-                .unwrap_or_default();
-            let files = exe_files(&dir);
-            egui::Window::new("Run another exe in this folder")
-                .order(egui::Order::Foreground)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ui, |ui| {
-                    if files.is_empty() {
-                        ui.label("no runnable exe found in this folder");
-                    } else {
-                        ui.label(short_path(&dir.display().to_string()));
-                        for (i, f) in files.iter().enumerate() {
-                            if ui
-                                .radio(i == 0, f.file_name().unwrap_or_default().to_string_lossy())
-                                .clicked()
-                            {
-                                self.run_in_prefix(idx, f);
-                                self.custom_pick = None;
-                            }
-                        }
-                    }
-                    if ui.button("Close").clicked() {
-                        self.custom_pick = None;
-                    }
-                });
-        }
         if let Some(p) = self.install_prompt.clone() {
             let name = self
                 .store
@@ -7500,101 +7352,6 @@ impl eframe::App for App {
                         );
                         if ui.button("Cancel").clicked() {
                             self.install_prompt = None;
-                        }
-                    });
-                });
-        }
-        // Folder chooser: egui has no native dialog, so this browses subfolders.
-        if let Some((start, target)) = self.dir_popup.clone() {
-            egui::Window::new(tr(&self.config, "dir_popup_title"))
-                .order(egui::Order::Foreground)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ui, |ui| {
-                    ui.label(i18n::fill(
-                        tr(&self.config, "dir_popup_inside").as_str(),
-                        &[("path", &short_path(&start.display().to_string()))],
-                    ));
-                    let mut subs: Vec<String> = std::fs::read_dir(&start)
-                        .map(|rd| {
-                            rd.filter_map(|e| {
-                                e.ok().and_then(|e| {
-                                    (e.path().is_dir() && !e.path().is_symlink())
-                                        .then(|| e.path().display().to_string())
-                                })
-                            })
-                            .collect()
-                        })
-                        .unwrap_or_default();
-                    subs.sort();
-                    if subs.is_empty() {
-                        ui.label(tr(&self.config, "dir_popup_none"));
-                    }
-                    for e in subs.iter().take(30) {
-                        let nm = Path::new(e)
-                            .file_name()
-                            .map(|n| n.to_string_lossy().to_string())
-                            .unwrap_or_default();
-                        if ui
-                            .button(i18n::fill(
-                                tr(&self.config, "dir_popup_open").as_str(),
-                                &[("name", &nm)],
-                            ))
-                            .clicked()
-                        {
-                            self.dir_popup = Some((PathBuf::from(e), target));
-                        }
-                    }
-                    ui.separator();
-                    ui.label(i18n::fill(
-                        tr(&self.config, "dir_popup_use_this").as_str(),
-                        &[("path", &short_path(&start.display().to_string()))],
-                    ));
-                    ui.horizontal(|ui| {
-                        if ui.button(tr(&self.config, "dir_popup_use")).clicked() {
-                            let text = start.display().to_string();
-                            match target {
-                                DirTarget::Install => {
-                                    if let Some(pp) = &mut self.install_prompt {
-                                        pp.dir = text;
-                                    }
-                                }
-                                DirTarget::DownloadDir => {
-                                    self.config.download_dir = text;
-                                    self.save_config();
-                                }
-                                #[cfg(not(target_os = "windows"))]
-                                DirTarget::ProtonDirs => {
-                                    let line = text.clone();
-                                    if !self.config.proton_dirs.iter().any(|d| d == &line) {
-                                        self.config.proton_dirs.push(line.clone());
-                                        self.save_config();
-                                        self.status = i18n::fill(
-                                            &tr(&self.config, "proton_dir_added"),
-                                            &[("path", &short_path(&line))],
-                                        );
-                                    } else {
-                                        self.status = tr(&self.config, "proton_dir_known");
-                                    }
-                                }
-                                DirTarget::PrefixDir => {
-                                    self.config.prefix_dir = text;
-                                    self.save_config();
-                                }
-                                DirTarget::Import => {
-                                    self.import_folder(PathBuf::from(&text));
-                                }
-                            }
-                            self.dir_popup = None;
-                        }
-                        if start.parent().is_some()
-                            && ui.button(tr(&self.config, "dir_popup_up")).clicked()
-                        {
-                            if let Some(p) = start.parent() {
-                                self.dir_popup = Some((p.to_path_buf(), target));
-                            }
-                        }
-                        if ui.button(tr(&self.config, "dir_popup_close")).clicked() {
-                            self.dir_popup = None;
                         }
                     });
                 });
@@ -7739,7 +7496,7 @@ impl eframe::App for App {
                         },
                     );
                 }
-                if ui.button(tr(&self.config, "dir_popup_close")).clicked() {
+                if ui.button(tr(&self.config, "close")).clicked() {
                     self.melon_popup = None;
                 }
             });

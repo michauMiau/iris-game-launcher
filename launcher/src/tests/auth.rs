@@ -41,7 +41,7 @@ fn callback_token_matches_gate() {
     let sso = "native-sso-token-abc";
     let mut hasher = Sha256::new();
     hasher.update(sso.as_bytes());
-    let hex = format!("{:x}", hasher.finalize());
+    let hex = hex_digest(&hasher.finalize());
     assert!(callback_token_matches(sso, &hex[..16]));
     assert!(!callback_token_matches(sso, &hex[..16].replace('a', "b")));
     assert!(!callback_token_matches("other-token", &hex[..16]));
