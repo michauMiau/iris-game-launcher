@@ -2773,7 +2773,7 @@ impl App {
             logo_tex: None,
             logo_aspect: 1.0,
             dots_tex: None,
-            ach_show_all: false,
+            ach_show_all: true,
             selected_ach: None,
             rel_slot: std::sync::Arc::new(std::sync::Mutex::new(None)),
             rel_repo: String::new(),
@@ -5752,6 +5752,7 @@ impl App {
         // A half-downloaded folder is not installed: partial games offer
         // Install (which reuses intact files), never Play/Verify/Uninstall-as-installed.
         let installed = !g.install_dir.is_empty() && !g.partial;
+        let page_h = ui.available_height();
         ui.horizontal(|ui| {
             // No arrow glyph in egui's bundled font; plain words instead.
             if ui.button(tr(&self.config, "back_to_library")).clicked() {
@@ -6011,7 +6012,10 @@ impl App {
                 ui.painter()
                     .rect_filled(rect, 10.0, egui::Color32::from_gray(40));
             }
+            let content_h = page_h - 40.0;
+            ui.allocate_ui(egui::vec2(ui.available_width(), content_h), |ui| {
             ui.vertical(|ui| {
+                let full_h = content_h;
                 let local = if g.install_dir.is_empty() {
                     Vec::new()
                 } else {
@@ -6059,11 +6063,16 @@ impl App {
                         }
                         ui.label(format!("{unlocked}/{total}"));
                     });
+                    let list_h = (full_h - 190.0).max(200.0);
                     let shown = if self.ach_show_all {
                         ach.iter().collect::<Vec<_>>()
                     } else {
                         ach.iter().take(5).collect::<Vec<_>>()
                     };
+                    egui::ScrollArea::vertical()
+                        .max_height(list_h)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
                     for a in shown {
                         let pos = ach.iter().position(|x| std::ptr::eq(x, a)).unwrap_or(0);
                         let clicked = ui.horizontal(|ui| {
@@ -6121,6 +6130,7 @@ impl App {
                             });
                         }
                     }
+                        });
                     if ach.len() > 5 {
                         ui.horizontal(|ui| {
                             let avail = ui.available_width();
@@ -6149,7 +6159,10 @@ impl App {
                         });
                     }
                 }
-                ui.add_space(16.0);
+                let rem = ui.available_height() - 96.0;
+                if rem > 0.0 {
+                    ui.add_space(rem);
+                }
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
                     if !g.branches.is_empty() {
@@ -6289,6 +6302,7 @@ impl App {
                     });
                 });
             });
+            });
         });
 
     }
@@ -6422,7 +6436,14 @@ impl eframe::App for App {
             });
         });
         let settings = self.settings_page;
-        egui::Frame::new().show(ui, |ui| {
+        egui::Frame::new()
+            .inner_margin(egui::Margin {
+                left: 20,
+                right: 20,
+                top: 12,
+                bottom: 8,
+            })
+            .show(ui, |ui| {
             if self.onboarding.active {
                 onboarding::render(self, ui);
                 return;
