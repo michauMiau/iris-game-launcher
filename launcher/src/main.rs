@@ -444,6 +444,7 @@ struct App {
     dots_tex: Option<egui::TextureHandle>,
     /// Achievements collapsed to the first few until the player expands them.
     ach_show_all: bool,
+    selected_ach: Option<usize>,
     /// GitHub release lists (Proton GE / MelonLoader) and install slots.
     rel_slot: Slot<Vec<(String, String, String)>>,
     rel_repo: String,
@@ -1749,8 +1750,8 @@ fn apply_theme(ctx: &egui::Context, theme: &str) {
             let mut v = egui::Visuals::dark();
             // egui 0.38 made the dark background nearly black. Keep the
             // slates of the old shipped look so panels stay distinct.
-            v.window_fill = egui::Color32::from_gray(40);
-            v.panel_fill = egui::Color32::from_gray(48);
+            v.window_fill = egui::Color32::from_gray(27);
+            v.panel_fill = egui::Color32::from_gray(27);
             v.faint_bg_color = egui::Color32::from_gray(56);
             v.extreme_bg_color = egui::Color32::from_gray(32);
             v.widgets.noninteractive.bg_fill = egui::Color32::from_gray(48);
@@ -2773,6 +2774,7 @@ impl App {
             logo_aspect: 1.0,
             dots_tex: None,
             ach_show_all: false,
+            selected_ach: None,
             rel_slot: std::sync::Arc::new(std::sync::Mutex::new(None)),
             rel_repo: String::new(),
             pending_repo: Vec::new(),
@@ -5930,10 +5932,6 @@ impl App {
                     });
                     #[cfg(not(target_os = "windows"))]
                     {
-                        ui.separator();
-                        // A nested menu drew its popup right over the entry it
-                        // came from, hiding that row. A centered popup window
-                        // keeps the ⋯ menu readable while a build is picked.
                         if ui.button(tr(&self.config, "proton")).clicked() {
                             self.game_proton_popup = Some(idx);
                             ui.close();
@@ -5995,28 +5993,25 @@ impl App {
             } else {
                 g.meta_app_id.clone()
             };
+            let cover_w = 220.0;
+            let cover_h = 293.0;
+            let rect = ui
+                .allocate_response(egui::vec2(cover_w, cover_h), egui::Sense::hover())
+                .rect;
             if let Some(tex) =
                 cover_texture(ctx, &covers, &key, &mut self.tex_cache).filter(|_| !self.covers_off)
             {
-                let rect = ui
-                    .allocate_response(egui::vec2(220.0, 293.0), egui::Sense::hover())
-                    .rect;
-                ui.painter().image(
-                    tex.id(),
+                ui.put(
                     rect,
-                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                    egui::Color32::WHITE,
+                    egui::Image::new(egui::load::SizedTexture::new(tex.id(), rect.size()))
+                        .fit_to_exact_size(rect.size())
+                        .corner_radius(12.0),
                 );
             } else {
-                let rect = ui
-                    .allocate_response(egui::vec2(220.0, 293.0), egui::Sense::hover())
-                    .rect;
                 ui.painter()
-                    .rect_filled(rect, 6.0, egui::Color32::from_gray(40));
+                    .rect_filled(rect, 10.0, egui::Color32::from_gray(40));
             }
             ui.vertical(|ui| {
-                // Achievements first, game info below (user request); both
-                // used to stack under the cover with no separation.
                 let local = if g.install_dir.is_empty() {
                     Vec::new()
                 } else {
@@ -6034,10 +6029,7 @@ impl App {
                 }
                 ui.horizontal(|ui| {
                     self.section_header(ui, &tr(&self.config, "achievements_unlocked_label"));
-                    if ui
-                        .button(tr(&self.config, "achievements_refresh"))
-                        .clicked()
-                    {
+                    if ui.button(tr(&self.config, "achievements_refresh")).clicked() {
                         self.ach_fetched_for.clear();
                         self.start_achievement_fetch(g.app_id.clone(), g.meta_app_id.clone());
                     }
@@ -6048,9 +6040,6 @@ impl App {
                     let unlocked = ach.iter().filter(|a| a.unlocked).count();
                     let total = ach.len();
                     ui.horizontal(|ui| {
-                        // A custom bar keeps 0/55 fully grey. egui's ProgressBar
-                        // paints a sliver of fill even at zero and puts the text
-                        // inside, which read like one unlocked achievement.
                         let bar_w = (ui.available_width() - 50.0).max(40.0);
                         let (rect, _) = ui.allocate_exact_size(
                             egui::vec2(bar_w, 12.0),
@@ -6070,20 +6059,17 @@ impl App {
                         }
                         ui.label(format!("{unlocked}/{total}"));
                     });
-                    // Show a few rows by default. The full list is opt-in so
-                    // the page reads as a summary, not a wall of locked text.
                     let shown = if self.ach_show_all {
                         ach.iter().collect::<Vec<_>>()
                     } else {
                         ach.iter().take(3).collect::<Vec<_>>()
                     };
                     for a in shown {
-                        ui.horizontal(|ui| {
-                            let icon_rect = ui.allocate_response(
-                                egui::vec2(14.0, 14.0),
-                                egui::Sense::hover(),
-                            )
-                            .rect;
+                        let pos = ach.iter().position(|x| std::ptr::eq(x, a)).unwrap_or(0);
+                        let clicked = ui.horizontal(|ui| {
+                            let icon_rect = ui
+                                .allocate_response(egui::vec2(14.0, 14.0), egui::Sense::hover())
+                                .rect;
                             ui.painter().circle_filled(
                                 icon_rect.center(),
                                 5.0,
@@ -6103,62 +6089,70 @@ impl App {
                             } else {
                                 egui::Color32::from_gray(150)
                             };
-                            let status = if a.unlocked {
+                            ui.add(egui::Label::new(
+                                egui::RichText::new(text).color(label_color),
+                            ))
+                            .on_hover_text(if a.unlocked {
                                 tr(&self.config, "achievements_unlocked")
                             } else {
                                 tr(&self.config, "achievements_locked")
+                            })
+                            .clicked()
+                        }).inner;
+                        if clicked {
+                            self.selected_ach = if self.selected_ach == Some(pos) {
+                                None
+                            } else {
+                                Some(pos)
                             };
-                            let remaining = ui.available_width();
-                            ui.add_sized(
-                                [remaining, 0.0],
-                                egui::Label::new(
-                                    egui::RichText::new(text).color(label_color),
-                                )
-                                .wrap(),
-                            )
-                            .on_hover_text(status);
-                        });
-                    }
-                    if ach.len() > 3 {
-                        let label = if self.ach_show_all {
-                            tr(&self.config, "achievements_show_less")
-                        } else {
-                            tr(&self.config, "achievements_show_all")
-                        };
-                        if ui.button(label).clicked() {
-                            self.ach_show_all = !self.ach_show_all;
+                        }
+                        if self.selected_ach == Some(pos) {
+                            ui.indent("ach_detail", |ui| {
+                                ui.label(if a.description.is_empty() {
+                                    a.api_name.clone()
+                                } else {
+                                    a.description.clone()
+                                });
+                                ui.label(if a.unlocked {
+                                    tr(&self.config, "achievements_unlocked")
+                                } else {
+                                    tr(&self.config, "achievements_locked")
+                                });
+                            });
                         }
                     }
-                }
-                ui.separator();
-                // Release channel moved out of the control row, where it sat
-                // next to Check updates and read as a second toolbar.
-                if !g.branches.is_empty() {
-                    if self.selected_branch >= g.branches.len() {
-                        self.selected_branch = 0;
+                    if ach.len() > 3 {
+                        ui.horizontal(|ui| {
+                            let avail = ui.available_width();
+                            ui.add_space((avail - 40.0) * 0.5);
+                            let ar = ui.allocate_response(
+                                egui::vec2(40.0, 16.0), egui::Sense::click(),
+                            ).rect;
+                            let mid = ar.center();
+                            let (up, down) = if self.ach_show_all {
+                                (mid - egui::vec2(0.0, 2.0), mid + egui::vec2(0.0, 3.0))
+                            } else {
+                                (mid + egui::vec2(0.0, 3.0), mid - egui::vec2(0.0, 2.0))
+                            };
+                            ui.painter().add(egui::Shape::convex_polygon(
+                                vec![
+                                    egui::pos2(mid.x - 5.0, up.y),
+                                    egui::pos2(mid.x + 5.0, up.y),
+                                    egui::pos2(mid.x, down.y),
+                                ],
+                                egui::Color32::from_gray(150),
+                                egui::Stroke::NONE,
+                            ));
+                            if ui.allocate_rect(ar, egui::Sense::click()).clicked() {
+                                self.ach_show_all = !self.ach_show_all;
+                            }
+                        });
                     }
-                    let selected_text = g
-                        .branches
-                        .get(self.selected_branch)
-                        .map(|b| format!("{} {}", b.name, b.version))
-                        .unwrap_or_default();
-                    ui.horizontal(|ui| {
-                        ui.label(tr(&self.config, "release_channel"));
-                        egui::ComboBox::from_id_salt(("release_channel", idx))
-                            .selected_text(selected_text)
-                            .show_ui(ui, |ui| {
-                                for (i, b) in g.branches.iter().enumerate() {
-                                    let label = format!("{} {}", b.name, b.version);
-                                    ui.selectable_value(&mut self.selected_branch, i, label);
-                                }
-                            });
-                    });
-                    ui.separator();
                 }
-                // Push Game info to the lower half: achievements stay a short
-                // summary up top, the footer details sit near the controls.
-                ui.add_space(270.0);
-                // Game info: status, disk usage, last played and the blurb.
+                ui.add_space(24.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_space(24.0);
+                ui.separator();
                 self.section_header(ui, &tr(&self.config, "game_info_section"));
                 if g.partial {
                     ui.label(tr(&self.config, "card_partial"));
@@ -6177,7 +6171,6 @@ impl App {
                             self.disk_pending = Some(dir.clone());
                             let slot = self.disk_slot.clone();
                             let repaint = self.ctx.clone();
-                            // An 11 GB folder takes seconds; never walk on UI.
                             std::thread::spawn(move || {
                                 let bytes = dir_bytes(&PathBuf::from(&dir));
                                 *slot.lock().unwrap() = Some((dir, bytes));
@@ -6210,72 +6203,98 @@ impl App {
                         format!("Update available: {desc}"),
                     );
                 }
-            });
-        });
-        ui.add_space(8.0);
-        ui.separator();
-        // Primary action sits on the right with breathing room around it;
-        // Check updates is next to it, not stranded at the window edge.
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.add_space(28.0);
-            let has_token = !self.session.token.is_empty();
-            let running = self.running_flag.load(std::sync::atomic::Ordering::Relaxed);
-            let primary = if running {
-                tr(&self.config, "running")
-            } else if installed {
-                tr(&self.config, "play")
-            } else {
-                tr(&self.config, "install")
-            };
-            let primary_ready = if running {
-                true
-            } else if installed {
-                !(self.dl_busy(idx))
-            } else {
-                self.installable(idx)
-            };
-            ui.add_enabled_ui(primary_ready, |ui| {
-                if ui
-                    .add(
-                        egui::Button::new(egui::RichText::new(primary).size(20.0))
-                            .min_size(egui::vec2(150.0, 44.0))
-                            .fill(egui::Color32::from_rgb(72, 132, 82)),
-                    )
-                    .clicked()
-                {
-                    if running {
-                        self.stop_ask = Some(true);
+                });
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                let avail = ui.available_width();
+                ui.add_space((avail - 180.0) - 24.0);
+                ui.vertical(|ui| {
+                    if !g.branches.is_empty() {
+                        if self.selected_branch >= g.branches.len() {
+                            self.selected_branch = 0;
+                        }
+                        let selected_text = g
+                            .branches
+                            .get(self.selected_branch)
+                            .map(|b| format!("{} {}", b.name, b.version))
+                            .unwrap_or_default();
+                        ui.horizontal(|ui| {
+                            ui.label(tr(&self.config, "release_channel"));
+                            egui::ComboBox::from_id_salt(("release_channel", idx))
+                                .selected_text(selected_text)
+                                .show_ui(ui, |ui| {
+                                    for (i, b) in g.branches.iter().enumerate() {
+                                        let label = format!("{} {}", b.name, b.version);
+                                        ui.selectable_value(&mut self.selected_branch, i, label);
+                                    }
+                                });
+                        });
+                        ui.add_space(8.0);
+                    }
+                    let has_token = !self.session.token.is_empty();
+                    let running = self.running_flag.load(std::sync::atomic::Ordering::Relaxed);
+                    let primary = if running {
+                        tr(&self.config, "running")
                     } else if installed {
-                        self.launch();
+                        tr(&self.config, "play")
                     } else {
-                        self.open_install();
-                    }
-                }
-            });
-            ui.add_space(12.0);
-            let update_desc = self.update_available();
-            let update_btn = if let Some(ref desc) = update_desc {
-                format!("Update: {desc}")
-            } else if self.ch_inflight {
-                "Checking updates…".to_string()
-            } else {
-                tr(&self.config, "check_updates")
-            };
-            ui.add_enabled_ui(has_token && !self.ch_inflight && !self.dl_busy(idx), |ui| {
-                let resp =
-                    ui.add(egui::Button::new(update_btn).min_size(egui::vec2(140.0, 34.0)));
-                if resp.clicked() {
-                    if update_desc.is_some() {
-                        self.open_install();
+                        tr(&self.config, "install")
+                    };
+                    let primary_ready = if running {
+                        true
+                    } else if installed {
+                        !(self.dl_busy(idx))
                     } else {
-                        self.list_channels();
-                    }
-                }
-                if update_desc.is_none() && !g.branches.is_empty() && !self.ch_inflight {
-                    resp.on_hover_text(tr(&self.config, "update_none"));
-                }
+                        self.installable(idx)
+                    };
+                    ui.add_enabled_ui(primary_ready, |ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(egui::RichText::new(primary).size(20.0))
+                                    .min_size(egui::vec2(150.0, 44.0))
+                                    .fill(egui::Color32::from_rgb(72, 132, 82)),
+                            )
+                            .clicked()
+                        {
+                            if running {
+                                self.stop_ask = Some(true);
+                            } else if installed {
+                                self.launch();
+                            } else {
+                                self.open_install();
+                            }
+                        }
+                    });
+                    ui.add_space(8.0);
+                    let update_desc = self.update_available();
+                    let update_btn = if let Some(ref desc) = update_desc {
+                        format!("Update: {desc}")
+                    } else if self.ch_inflight {
+                        "Checking updates…".to_string()
+                    } else {
+                        tr(&self.config, "check_updates")
+                    };
+                    ui.add_enabled_ui(has_token && !self.ch_inflight && !self.dl_busy(idx), |ui| {
+                        let resp = ui.add(
+                            egui::Button::new(egui::RichText::new(update_btn).size(14.0))
+                                .min_size(egui::vec2(120.0, 30.0)),
+                        );
+                        if resp.clicked() {
+                            if update_desc.is_some() {
+                                self.open_install();
+                            } else {
+                                self.list_channels();
+                            }
+                        }
+                        if update_desc.is_none() && !self.ch_inflight {
+                            resp.on_hover_text(tr(&self.config, "update_none"));
+                        }
+                    });
+                });
+                });
             });
         });
+
     }
 }
 
@@ -6307,7 +6326,7 @@ impl eframe::App for App {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         // Opaque slate instead of the default transparent black: with a
         // transparent clear the OS desktop showed through as near-black.
-        [48.0 / 255.0, 48.0 / 255.0, 48.0 / 255.0, 1.0]
+        [27.0 / 255.0, 27.0 / 255.0, 27.0 / 255.0, 1.0]
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
