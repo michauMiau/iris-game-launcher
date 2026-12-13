@@ -6013,8 +6013,9 @@ impl App {
                         ui.painter()
                             .rect_filled(rect, 10.0, egui::Color32::from_gray(40));
                     }
-                    ui.add_space(16.0);
+                    ui.add_space(21.0);
                     ui.separator();
+                    ui.add_space(21.0);
                     ui.vertical(|ui| {
                         if !g.branches.is_empty() {
                             if self.selected_branch >= g.branches.len() {
