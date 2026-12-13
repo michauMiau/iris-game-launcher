@@ -1,7 +1,7 @@
+use crate::auth::hex_digest;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 pub(crate) use sha2::{Digest, Sha256};
-use crate::auth::hex_digest;
 use std::io::Read;
 use std::path::Path;
 
@@ -487,7 +487,8 @@ fn fetch_bytes(url: &str, bearer: &str) -> Result<Vec<u8>, String> {
         return Err(err);
     }
     let mut buf = Vec::new();
-    resp.body_mut().as_reader()
+    resp.body_mut()
+        .as_reader()
         .read_to_end(&mut buf)
         .map_err(|e| format!("cdn read: {e}"))?;
     Ok(buf)
@@ -505,10 +506,14 @@ pub fn download_cover(url: &str, dest: &Path) -> Result<(), String> {
         .call()
         .map_err(|e| format!("cover request: {e}"))?;
     if !resp.status().is_success() {
-        return Err(format!("cover request failed (code {})", resp.status().as_u16()));
+        return Err(format!(
+            "cover request failed (code {})",
+            resp.status().as_u16()
+        ));
     }
     let mut buf = Vec::new();
-    resp.body_mut().as_reader()
+    resp.body_mut()
+        .as_reader()
         .read_to_end(&mut buf)
         .map_err(|e| format!("cover read: {e}"))?;
     std::fs::write(dest, buf).map_err(|e| format!("cover write: {e}"))
@@ -588,7 +593,8 @@ fn rest_get(url: &str) -> Result<Value, String> {
         return Err(err);
     }
     let text = resp
-        .body_mut().read_to_string()
+        .body_mut()
+        .read_to_string()
         .map_err(|_| "the store response could not be read".to_string())?;
     serde_json::from_str(&text).map_err(|_| "the store response was not valid JSON".to_string())
 }
@@ -666,10 +672,14 @@ pub fn github_releases(
         _ => "GitHub could not be reached".to_string(),
     })?;
     if !resp.status().is_success() {
-        return Err(format!("GitHub refused the version list (code {})", resp.status().as_u16()));
+        return Err(format!(
+            "GitHub refused the version list (code {})",
+            resp.status().as_u16()
+        ));
     }
     let mut s = String::new();
-    resp.body_mut().as_reader()
+    resp.body_mut()
+        .as_reader()
         .read_to_string(&mut s)
         .map_err(|e| format!("github read: {e}"))?;
     let body: Value = serde_json::from_str(&s).map_err(|e| format!("github json: {e}"))?;

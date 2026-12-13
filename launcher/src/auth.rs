@@ -100,7 +100,8 @@ fn post_json(url: &str, body: serde_json::Value) -> Result<serde_json::Value, St
     };
     let status = resp.status();
     let mut text = String::new();
-    resp.body_mut().as_reader()
+    resp.body_mut()
+        .as_reader()
         .read_to_string(&mut text)
         .map_err(|e| format!("read body from {url}: {e}"))?;
     // Minted profile tokens come back in the response body; never let them
@@ -134,7 +135,8 @@ fn post_form(url: &str, body: &str) -> Result<serde_json::Value, String> {
     };
     let status = resp.status();
     let mut text = String::new();
-    resp.body_mut().as_reader()
+    resp.body_mut()
+        .as_reader()
         .read_to_string(&mut text)
         .map_err(|e| format!("read body from {url}: {e}"))?;
     // The request body carries the login token and login code, the response

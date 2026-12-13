@@ -76,7 +76,8 @@ fn verify_files_passes_and_fails() {
 fn unpack_zip_keeps_nested_paths_and_rejects_garbage() {
     use zip::write::{FileOptions, SimpleFileOptions, ZipWriter};
     use zip::CompressionMethod;
-    let opts: SimpleFileOptions = FileOptions::default().compression_method(CompressionMethod::Stored);
+    let opts: SimpleFileOptions =
+        FileOptions::default().compression_method(CompressionMethod::Stored);
     let mut w = ZipWriter::new(std::io::Cursor::new(Vec::new()));
     w.start_file("MelonLoader/version.dll", opts).unwrap();
     std::io::Write::write_all(&mut w, b"dummy").unwrap();
