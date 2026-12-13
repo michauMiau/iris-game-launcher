@@ -6062,7 +6062,7 @@ impl App {
                     let shown = if self.ach_show_all {
                         ach.iter().collect::<Vec<_>>()
                     } else {
-                        ach.iter().take(3).collect::<Vec<_>>()
+                        ach.iter().take(5).collect::<Vec<_>>()
                     };
                     for a in shown {
                         let pos = ach.iter().position(|x| std::ptr::eq(x, a)).unwrap_or(0);
@@ -6121,7 +6121,7 @@ impl App {
                             });
                         }
                     }
-                    if ach.len() > 3 {
+                    if ach.len() > 5 {
                         ui.horizontal(|ui| {
                             let avail = ui.available_width();
                             ui.add_space((avail - 40.0) * 0.5);
@@ -6149,66 +6149,9 @@ impl App {
                         });
                     }
                 }
-                ui.add_space(24.0);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_space(24.0);
-                ui.separator();
-                self.section_header(ui, &tr(&self.config, "game_info_section"));
-                if g.partial {
-                    ui.label(tr(&self.config, "card_partial"));
-                } else if !installed {
-                    ui.label(tr(&self.config, "card_not_installed"));
-                }
-                if installed && !g.install_dir.is_empty() {
-                    let dir = g.install_dir.clone();
-                    if let Some(bytes) = self.disk_sizes.get(&dir).copied() {
-                        ui.label(i18n::fill(
-                            &tr(&self.config, "disk_size_x"),
-                            &[("size", &human_size(bytes))],
-                        ));
-                    } else {
-                        if self.disk_pending.as_deref() != Some(dir.as_str()) {
-                            self.disk_pending = Some(dir.clone());
-                            let slot = self.disk_slot.clone();
-                            let repaint = self.ctx.clone();
-                            std::thread::spawn(move || {
-                                let bytes = dir_bytes(&PathBuf::from(&dir));
-                                *slot.lock().unwrap() = Some((dir, bytes));
-                                if let Some(c) = repaint {
-                                    c.request_repaint();
-                                }
-                            });
-                        }
-                        ui.label(tr(&self.config, "measuring_size"));
-                    }
-                }
-                match played_days(g.last_played, now_unix()) {
-                    None => ui.label(tr(&self.config, "never_played")),
-                    Some(0) => ui.label(tr(&self.config, "played_today")),
-                    Some(1) => ui.label(tr(&self.config, "played_yesterday")),
-                    Some(n) => ui.label(i18n::fill(
-                        &tr(&self.config, "played_days"),
-                        &[("n", &n.to_string())],
-                    )),
-                };
-                if !g.description.is_empty() {
-                    ui.label(g.description.clone());
-                }
-                if g.meta_app_id.is_empty() {
-                    ui.label(tr(&self.config, "card_folder_scan"));
-                }
-                if let Some(desc) = self.update_available() {
-                    ui.colored_label(
-                        egui::Color32::from_rgb(240, 200, 120),
-                        format!("Update available: {desc}"),
-                    );
-                }
-                });
-                ui.add_space(12.0);
+                ui.add_space(16.0);
                 ui.horizontal(|ui| {
-                let avail = ui.available_width();
-                ui.add_space((avail - 180.0) - 24.0);
-                ui.vertical(|ui| {
+                    ui.vertical(|ui| {
                     if !g.branches.is_empty() {
                         if self.selected_branch >= g.branches.len() {
                             self.selected_branch = 0;
@@ -6290,7 +6233,60 @@ impl App {
                             resp.on_hover_text(tr(&self.config, "update_none"));
                         }
                     });
-                });
+                    });
+                    ui.vertical(|ui| {
+                ui.separator();
+                self.section_header(ui, &tr(&self.config, "game_info_section"));
+                if g.partial {
+                    ui.label(tr(&self.config, "card_partial"));
+                } else if !installed {
+                    ui.label(tr(&self.config, "card_not_installed"));
+                }
+                if installed && !g.install_dir.is_empty() {
+                    let dir = g.install_dir.clone();
+                    if let Some(bytes) = self.disk_sizes.get(&dir).copied() {
+                        ui.label(i18n::fill(
+                            &tr(&self.config, "disk_size_x"),
+                            &[("size", &human_size(bytes))],
+                        ));
+                    } else {
+                        if self.disk_pending.as_deref() != Some(dir.as_str()) {
+                            self.disk_pending = Some(dir.clone());
+                            let slot = self.disk_slot.clone();
+                            let repaint = self.ctx.clone();
+                            std::thread::spawn(move || {
+                                let bytes = dir_bytes(&PathBuf::from(&dir));
+                                *slot.lock().unwrap() = Some((dir, bytes));
+                                if let Some(c) = repaint {
+                                    c.request_repaint();
+                                }
+                            });
+                        }
+                        ui.label(tr(&self.config, "measuring_size"));
+                    }
+                }
+                match played_days(g.last_played, now_unix()) {
+                    None => ui.label(tr(&self.config, "never_played")),
+                    Some(0) => ui.label(tr(&self.config, "played_today")),
+                    Some(1) => ui.label(tr(&self.config, "played_yesterday")),
+                    Some(n) => ui.label(i18n::fill(
+                        &tr(&self.config, "played_days"),
+                        &[("n", &n.to_string())],
+                    )),
+                };
+                if !g.description.is_empty() {
+                    ui.label(g.description.clone());
+                }
+                if g.meta_app_id.is_empty() {
+                    ui.label(tr(&self.config, "card_folder_scan"));
+                }
+                if let Some(desc) = self.update_available() {
+                    ui.colored_label(
+                        egui::Color32::from_rgb(240, 200, 120),
+                        format!("Update available: {desc}"),
+                    );
+                }
+                    });
                 });
             });
         });
