@@ -443,6 +443,7 @@ struct App {
     /// no `⋯` glyph (it rendered as an empty box), so the dots are pixels.
     dots_tex: Option<egui::TextureHandle>,
     /// Achievements collapsed to the first few until the player expands them.
+    ach_show_all: bool,
     selected_ach: Option<usize>,
     /// GitHub release lists (Proton GE / MelonLoader) and install slots.
     rel_slot: Slot<Vec<(String, String, String)>>,
@@ -2772,6 +2773,7 @@ impl App {
             logo_tex: None,
             logo_aspect: 1.0,
             dots_tex: None,
+            ach_show_all: false,
             selected_ach: None,
             rel_slot: std::sync::Arc::new(std::sync::Mutex::new(None)),
             rel_repo: String::new(),
@@ -6212,7 +6214,11 @@ impl App {
                             }
                             ui.label(format!("{unlocked}/{total}"));
                         });
-                        let shown = ach.iter().take(7).collect::<Vec<_>>();
+                        let shown = if self.ach_show_all {
+                            ach.iter().collect::<Vec<_>>()
+                        } else {
+                            ach.iter().take(7).collect::<Vec<_>>()
+                        };
                         for a in shown {
                             let pos = ach.iter().position(|x| std::ptr::eq(x, a)).unwrap_or(0);
                             let clicked = ui
@@ -6275,6 +6281,33 @@ impl App {
                                 });
                             }
                         }
+                    }
+                    if ach.len() > 7 {
+                        ui.horizontal(|ui| {
+                            let avail = ui.available_width();
+                            ui.add_space((avail - 40.0) * 0.5);
+                            let ar = ui
+                                .allocate_response(egui::vec2(40.0, 16.0), egui::Sense::click())
+                                .rect;
+                            let mid = ar.center();
+                            let (up, down) = if self.ach_show_all {
+                                (mid + egui::vec2(0.0, 3.0), mid - egui::vec2(0.0, 2.0))
+                            } else {
+                                (mid - egui::vec2(0.0, 2.0), mid + egui::vec2(0.0, 3.0))
+                            };
+                            ui.painter().add(egui::Shape::convex_polygon(
+                                vec![
+                                    egui::pos2(mid.x - 5.0, up.y),
+                                    egui::pos2(mid.x + 5.0, up.y),
+                                    egui::pos2(mid.x, down.y),
+                                ],
+                                egui::Color32::from_gray(150),
+                                egui::Stroke::NONE,
+                            ));
+                            if ui.allocate_rect(ar, egui::Sense::click()).clicked() {
+                                self.ach_show_all = !self.ach_show_all;
+                            }
+                        });
                     }
                 });
             });
