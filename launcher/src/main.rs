@@ -443,7 +443,6 @@ struct App {
     /// no `⋯` glyph (it rendered as an empty box), so the dots are pixels.
     dots_tex: Option<egui::TextureHandle>,
     /// Achievements collapsed to the first few until the player expands them.
-    ach_show_all: bool,
     selected_ach: Option<usize>,
     /// GitHub release lists (Proton GE / MelonLoader) and install slots.
     rel_slot: Slot<Vec<(String, String, String)>>,
@@ -2773,7 +2772,6 @@ impl App {
             logo_tex: None,
             logo_aspect: 1.0,
             dots_tex: None,
-            ach_show_all: true,
             selected_ach: None,
             rel_slot: std::sync::Arc::new(std::sync::Mutex::new(None)),
             rel_repo: String::new(),
@@ -5673,39 +5671,39 @@ impl App {
         };
         let text = path.display().to_string();
         match target {
-                DirTarget::Install => {
-                    if let Some(pp) = self.install_prompt.as_mut() {
-                        pp.dir = text.clone();
-                    }
-                }
-                DirTarget::DownloadDir => {
-                    self.config.download_dir = text.clone();
-                    self.save_config();
-                }
-                #[cfg(not(target_os = "windows"))]
-                DirTarget::ProtonDirs => {
-                    let line = text.clone();
-                    if !self.config.proton_dirs.iter().any(|d| d == &line) {
-                        self.config.proton_dirs.push(line.clone());
-                        self.save_config();
-                        self.status = i18n::fill(
-                            &tr(&self.config, "proton_dir_added"),
-                            &[("path", &short_path(&line))],
-                        );
-                    } else {
-                        self.status = tr(&self.config, "proton_dir_known");
-                    }
-                }
-                DirTarget::PrefixDir => {
-                    self.config.prefix_dir = text.clone();
-                    self.save_config();
-                }
-                DirTarget::Import => {
-                    self.import_folder(path.clone());
-                    return;
+            DirTarget::Install => {
+                if let Some(pp) = self.install_prompt.as_mut() {
+                    pp.dir = text.clone();
                 }
             }
-            self.status = format!("folder set to {text}");
+            DirTarget::DownloadDir => {
+                self.config.download_dir = text.clone();
+                self.save_config();
+            }
+            #[cfg(not(target_os = "windows"))]
+            DirTarget::ProtonDirs => {
+                let line = text.clone();
+                if !self.config.proton_dirs.iter().any(|d| d == &line) {
+                    self.config.proton_dirs.push(line.clone());
+                    self.save_config();
+                    self.status = i18n::fill(
+                        &tr(&self.config, "proton_dir_added"),
+                        &[("path", &short_path(&line))],
+                    );
+                } else {
+                    self.status = tr(&self.config, "proton_dir_known");
+                }
+            }
+            DirTarget::PrefixDir => {
+                self.config.prefix_dir = text.clone();
+                self.save_config();
+            }
+            DirTarget::Import => {
+                self.import_folder(path.clone());
+                return;
+            }
+        }
+        self.status = format!("folder set to {text}");
     }
 
     /// Delete installed game files after the confirmation popup.
@@ -5742,7 +5740,6 @@ impl App {
     fn section_header(&self, ui: &mut egui::Ui, text: &str) {
         ui.colored_label(egui::Color32::from_gray(140), text);
     }
-
 
     /// Dedicated page for one game: art, Play/Install, and the ⋯ menu with
     /// update, verify, browse files, uninstall, versions, MelonLoader and a
@@ -5988,323 +5985,300 @@ impl App {
             });
         });
         ui.horizontal(|ui| {
-            let covers = self.data_root().join("covers");
-            let key = if g.meta_app_id.is_empty() {
-                g.app_id.clone()
-            } else {
-                g.meta_app_id.clone()
-            };
-            let cover_w = 220.0;
-            let cover_h = 293.0;
-            let rect = ui
-                .allocate_response(egui::vec2(cover_w, cover_h), egui::Sense::hover())
-                .rect;
-            if let Some(tex) =
-                cover_texture(ctx, &covers, &key, &mut self.tex_cache).filter(|_| !self.covers_off)
-            {
-                ui.put(
-                    rect,
-                    egui::Image::new(egui::load::SizedTexture::new(tex.id(), rect.size()))
-                        .fit_to_exact_size(rect.size())
-                        .corner_radius(12.0),
-                );
-            } else {
-                ui.painter()
-                    .rect_filled(rect, 10.0, egui::Color32::from_gray(40));
-            }
-            let content_h = page_h - 40.0;
-            ui.allocate_ui(egui::vec2(ui.available_width(), content_h), |ui| {
-            ui.vertical(|ui| {
-                let full_h = content_h;
-                let local = if g.install_dir.is_empty() {
-                    Vec::new()
-                } else {
-                    achievements::local_unlocks(std::path::Path::new(&g.install_dir))
-                };
-                let mut ach = achievements::load(self.data_root(), &g.app_id);
-                achievements::apply_local(&mut ach, &local);
-                if !self.session.token.is_empty()
-                    && !g.meta_app_id.is_empty()
-                    && self.verified_account.is_some()
-                    && self.ach_fetched_for != g.app_id
-                    && !self.ach_inflight
-                {
-                    self.start_achievement_fetch(g.app_id.clone(), g.meta_app_id.clone());
-                }
-                ui.horizontal(|ui| {
-                    self.section_header(ui, &tr(&self.config, "achievements_unlocked_label"));
-                    if ui.button(tr(&self.config, "achievements_refresh")).clicked() {
-                        self.ach_fetched_for.clear();
-                        self.start_achievement_fetch(g.app_id.clone(), g.meta_app_id.clone());
-                    }
-                });
-                if ach.is_empty() {
-                    ui.label(tr(&self.config, "achievements_note"));
-                } else {
-                    let unlocked = ach.iter().filter(|a| a.unlocked).count();
-                    let total = ach.len();
-                    ui.horizontal(|ui| {
-                        let bar_w = (ui.available_width() - 50.0).max(40.0);
-                        let (rect, _) = ui.allocate_exact_size(
-                            egui::vec2(bar_w, 12.0),
-                            egui::Sense::hover(),
-                        );
-                        ui.painter().rect_filled(rect, 3.0, egui::Color32::from_gray(55));
-                        if unlocked > 0 {
-                            let filled = egui::Rect::from_min_size(
-                                rect.min,
-                                egui::vec2(rect.width() * unlocked as f32 / total as f32, rect.height()),
-                            );
-                            ui.painter().rect_filled(
-                                filled,
-                                3.0,
-                                egui::Color32::from_rgb(72, 132, 82),
-                            );
-                        }
-                        ui.label(format!("{unlocked}/{total}"));
-                    });
-                    let list_h = (full_h - 190.0).max(200.0);
-                    let shown = if self.ach_show_all {
-                        ach.iter().collect::<Vec<_>>()
+            ui.allocate_ui(egui::vec2(220.0, page_h), |ui| {
+                ui.vertical(|ui| {
+                    let covers = self.data_root().join("covers");
+                    let key = if g.meta_app_id.is_empty() {
+                        g.app_id.clone()
                     } else {
-                        ach.iter().take(5).collect::<Vec<_>>()
+                        g.meta_app_id.clone()
                     };
-                    egui::ScrollArea::vertical()
-                        .max_height(list_h)
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                    for a in shown {
-                        let pos = ach.iter().position(|x| std::ptr::eq(x, a)).unwrap_or(0);
-                        let clicked = ui.horizontal(|ui| {
-                            let icon_rect = ui
-                                .allocate_response(egui::vec2(14.0, 14.0), egui::Sense::hover())
-                                .rect;
-                            ui.painter().circle_filled(
-                                icon_rect.center(),
-                                5.0,
-                                if a.unlocked {
-                                    egui::Color32::from_rgb(120, 200, 120)
-                                } else {
-                                    egui::Color32::from_gray(110)
-                                },
-                            );
-                            let text = if a.description.is_empty() {
-                                a.api_name.clone()
-                            } else {
-                                a.description.clone()
-                            };
-                            let label_color = if a.unlocked {
-                                egui::Color32::from_rgb(120, 200, 120)
-                            } else {
-                                egui::Color32::from_gray(150)
-                            };
-                            ui.add(egui::Label::new(
-                                egui::RichText::new(text).color(label_color),
-                            ))
-                            .on_hover_text(if a.unlocked {
-                                tr(&self.config, "achievements_unlocked")
-                            } else {
-                                tr(&self.config, "achievements_locked")
-                            })
-                            .clicked()
-                        }).inner;
-                        if clicked {
-                            self.selected_ach = if self.selected_ach == Some(pos) {
-                                None
-                            } else {
-                                Some(pos)
-                            };
-                        }
-                        if self.selected_ach == Some(pos) {
-                            ui.indent("ach_detail", |ui| {
-                                ui.label(if a.description.is_empty() {
-                                    a.api_name.clone()
-                                } else {
-                                    a.description.clone()
-                                });
-                                ui.label(if a.unlocked {
-                                    tr(&self.config, "achievements_unlocked")
-                                } else {
-                                    tr(&self.config, "achievements_locked")
-                                });
-                            });
-                        }
+                    let cover_w = 220.0;
+                    let cover_h = 293.0;
+                    let rect = ui
+                        .allocate_response(egui::vec2(cover_w, cover_h), egui::Sense::hover())
+                        .rect;
+                    if let Some(tex) = cover_texture(ctx, &covers, &key, &mut self.tex_cache)
+                        .filter(|_| !self.covers_off)
+                    {
+                        ui.put(
+                            rect,
+                            egui::Image::new(egui::load::SizedTexture::new(tex.id(), rect.size()))
+                                .fit_to_exact_size(rect.size())
+                                .corner_radius(12.0),
+                        );
+                    } else {
+                        ui.painter()
+                            .rect_filled(rect, 10.0, egui::Color32::from_gray(40));
                     }
-                        });
-                    if ach.len() > 5 {
-                        ui.horizontal(|ui| {
-                            let avail = ui.available_width();
-                            ui.add_space((avail - 40.0) * 0.5);
-                            let ar = ui.allocate_response(
-                                egui::vec2(40.0, 16.0), egui::Sense::click(),
-                            ).rect;
-                            let mid = ar.center();
-                            let (up, down) = if self.ach_show_all {
-                                (mid - egui::vec2(0.0, 2.0), mid + egui::vec2(0.0, 3.0))
-                            } else {
-                                (mid + egui::vec2(0.0, 3.0), mid - egui::vec2(0.0, 2.0))
-                            };
-                            ui.painter().add(egui::Shape::convex_polygon(
-                                vec![
-                                    egui::pos2(mid.x - 5.0, up.y),
-                                    egui::pos2(mid.x + 5.0, up.y),
-                                    egui::pos2(mid.x, down.y),
-                                ],
-                                egui::Color32::from_gray(150),
-                                egui::Stroke::NONE,
-                            ));
-                            if ui.allocate_rect(ar, egui::Sense::click()).clicked() {
-                                self.ach_show_all = !self.ach_show_all;
-                            }
-                        });
-                    }
-                }
-                let rem = ui.available_height() - 96.0;
-                if rem > 0.0 {
-                    ui.add_space(rem);
-                }
-                ui.horizontal(|ui| {
+                    ui.add_space(16.0);
+                    ui.separator();
                     ui.vertical(|ui| {
-                    if !g.branches.is_empty() {
-                        if self.selected_branch >= g.branches.len() {
-                            self.selected_branch = 0;
+                        if !g.branches.is_empty() {
+                            if self.selected_branch >= g.branches.len() {
+                                self.selected_branch = 0;
+                            }
+                            let selected_text = g
+                                .branches
+                                .get(self.selected_branch)
+                                .map(|b| format!("{} {}", b.name, b.version))
+                                .unwrap_or_default();
+                            ui.horizontal(|ui| {
+                                ui.label(tr(&self.config, "release_channel"));
+                                egui::ComboBox::from_id_salt(("release_channel", idx))
+                                    .selected_text(selected_text)
+                                    .show_ui(ui, |ui| {
+                                        for (i, b) in g.branches.iter().enumerate() {
+                                            let label = format!("{} {}", b.name, b.version);
+                                            ui.selectable_value(
+                                                &mut self.selected_branch,
+                                                i,
+                                                label,
+                                            );
+                                        }
+                                    });
+                            });
+                            ui.add_space(8.0);
                         }
-                        let selected_text = g
-                            .branches
-                            .get(self.selected_branch)
-                            .map(|b| format!("{} {}", b.name, b.version))
-                            .unwrap_or_default();
-                        ui.horizontal(|ui| {
-                            ui.label(tr(&self.config, "release_channel"));
-                            egui::ComboBox::from_id_salt(("release_channel", idx))
-                                .selected_text(selected_text)
-                                .show_ui(ui, |ui| {
-                                    for (i, b) in g.branches.iter().enumerate() {
-                                        let label = format!("{} {}", b.name, b.version);
-                                        ui.selectable_value(&mut self.selected_branch, i, label);
-                                    }
-                                });
+                        let has_token = !self.session.token.is_empty();
+                        let running = self.running_flag.load(std::sync::atomic::Ordering::Relaxed);
+                        let primary = if running {
+                            tr(&self.config, "running")
+                        } else if installed {
+                            tr(&self.config, "play")
+                        } else {
+                            tr(&self.config, "install")
+                        };
+                        let primary_ready = if running {
+                            true
+                        } else if installed {
+                            !(self.dl_busy(idx))
+                        } else {
+                            self.installable(idx)
+                        };
+                        ui.add_enabled_ui(primary_ready, |ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(egui::RichText::new(primary).size(20.0))
+                                        .min_size(egui::vec2(150.0, 44.0))
+                                        .fill(egui::Color32::from_rgb(72, 132, 82)),
+                                )
+                                .clicked()
+                            {
+                                if running {
+                                    self.stop_ask = Some(true);
+                                } else if installed {
+                                    self.launch();
+                                } else {
+                                    self.open_install();
+                                }
+                            }
                         });
                         ui.add_space(8.0);
-                    }
-                    let has_token = !self.session.token.is_empty();
-                    let running = self.running_flag.load(std::sync::atomic::Ordering::Relaxed);
-                    let primary = if running {
-                        tr(&self.config, "running")
-                    } else if installed {
-                        tr(&self.config, "play")
-                    } else {
-                        tr(&self.config, "install")
-                    };
-                    let primary_ready = if running {
-                        true
-                    } else if installed {
-                        !(self.dl_busy(idx))
-                    } else {
-                        self.installable(idx)
-                    };
-                    ui.add_enabled_ui(primary_ready, |ui| {
-                        if ui
-                            .add(
-                                egui::Button::new(egui::RichText::new(primary).size(20.0))
-                                    .min_size(egui::vec2(150.0, 44.0))
-                                    .fill(egui::Color32::from_rgb(72, 132, 82)),
-                            )
-                            .clicked()
-                        {
-                            if running {
-                                self.stop_ask = Some(true);
-                            } else if installed {
-                                self.launch();
-                            } else {
-                                self.open_install();
-                            }
-                        }
-                    });
-                    ui.add_space(8.0);
-                    let update_desc = self.update_available();
-                    let update_btn = if let Some(ref desc) = update_desc {
-                        format!("Update: {desc}")
-                    } else if self.ch_inflight {
-                        "Checking updates…".to_string()
-                    } else {
-                        tr(&self.config, "check_updates")
-                    };
-                    ui.add_enabled_ui(has_token && !self.ch_inflight && !self.dl_busy(idx), |ui| {
-                        let resp = ui.add(
-                            egui::Button::new(egui::RichText::new(update_btn).size(14.0))
-                                .min_size(egui::vec2(120.0, 30.0)),
+                        let update_desc = self.update_available();
+                        let update_btn = if let Some(ref desc) = update_desc {
+                            format!("Update: {desc}")
+                        } else if self.ch_inflight {
+                            "Checking updates…".to_string()
+                        } else {
+                            tr(&self.config, "check_updates")
+                        };
+                        ui.add_enabled_ui(
+                            has_token && !self.ch_inflight && !self.dl_busy(idx),
+                            |ui| {
+                                let resp = ui.add(
+                                    egui::Button::new(egui::RichText::new(update_btn).size(14.0))
+                                        .min_size(egui::vec2(120.0, 30.0)),
+                                );
+                                if resp.clicked() {
+                                    if update_desc.is_some() {
+                                        self.open_install();
+                                    } else {
+                                        self.list_channels();
+                                    }
+                                }
+                                if update_desc.is_none() && !self.ch_inflight {
+                                    resp.on_hover_text(tr(&self.config, "update_none"));
+                                }
+                            },
                         );
-                        if resp.clicked() {
-                            if update_desc.is_some() {
-                                self.open_install();
-                            } else {
-                                self.list_channels();
-                            }
-                        }
-                        if update_desc.is_none() && !self.ch_inflight {
-                            resp.on_hover_text(tr(&self.config, "update_none"));
-                        }
-                    });
                     });
                     ui.vertical(|ui| {
-                ui.separator();
-                self.section_header(ui, &tr(&self.config, "game_info_section"));
-                if g.partial {
-                    ui.label(tr(&self.config, "card_partial"));
-                } else if !installed {
-                    ui.label(tr(&self.config, "card_not_installed"));
-                }
-                if installed && !g.install_dir.is_empty() {
-                    let dir = g.install_dir.clone();
-                    if let Some(bytes) = self.disk_sizes.get(&dir).copied() {
-                        ui.label(i18n::fill(
-                            &tr(&self.config, "disk_size_x"),
-                            &[("size", &human_size(bytes))],
-                        ));
-                    } else {
-                        if self.disk_pending.as_deref() != Some(dir.as_str()) {
-                            self.disk_pending = Some(dir.clone());
-                            let slot = self.disk_slot.clone();
-                            let repaint = self.ctx.clone();
-                            std::thread::spawn(move || {
-                                let bytes = dir_bytes(&PathBuf::from(&dir));
-                                *slot.lock().unwrap() = Some((dir, bytes));
-                                if let Some(c) = repaint {
-                                    c.request_repaint();
-                                }
-                            });
+                        ui.separator();
+                        self.section_header(ui, &tr(&self.config, "game_info_section"));
+                        if g.partial {
+                            ui.label(tr(&self.config, "card_partial"));
+                        } else if !installed {
+                            ui.label(tr(&self.config, "card_not_installed"));
                         }
-                        ui.label(tr(&self.config, "measuring_size"));
-                    }
-                }
-                match played_days(g.last_played, now_unix()) {
-                    None => ui.label(tr(&self.config, "never_played")),
-                    Some(0) => ui.label(tr(&self.config, "played_today")),
-                    Some(1) => ui.label(tr(&self.config, "played_yesterday")),
-                    Some(n) => ui.label(i18n::fill(
-                        &tr(&self.config, "played_days"),
-                        &[("n", &n.to_string())],
-                    )),
-                };
-                if !g.description.is_empty() {
-                    ui.label(g.description.clone());
-                }
-                if g.meta_app_id.is_empty() {
-                    ui.label(tr(&self.config, "card_folder_scan"));
-                }
-                if let Some(desc) = self.update_available() {
-                    ui.colored_label(
-                        egui::Color32::from_rgb(240, 200, 120),
-                        format!("Update available: {desc}"),
-                    );
-                }
+                        if installed && !g.install_dir.is_empty() {
+                            let dir = g.install_dir.clone();
+                            if let Some(bytes) = self.disk_sizes.get(&dir).copied() {
+                                ui.label(i18n::fill(
+                                    &tr(&self.config, "disk_size_x"),
+                                    &[("size", &human_size(bytes))],
+                                ));
+                            } else {
+                                if self.disk_pending.as_deref() != Some(dir.as_str()) {
+                                    self.disk_pending = Some(dir.clone());
+                                    let slot = self.disk_slot.clone();
+                                    let repaint = self.ctx.clone();
+                                    std::thread::spawn(move || {
+                                        let bytes = dir_bytes(&PathBuf::from(&dir));
+                                        *slot.lock().unwrap() = Some((dir, bytes));
+                                        if let Some(c) = repaint {
+                                            c.request_repaint();
+                                        }
+                                    });
+                                }
+                                ui.label(tr(&self.config, "measuring_size"));
+                            }
+                        }
+                        match played_days(g.last_played, now_unix()) {
+                            None => ui.label(tr(&self.config, "never_played")),
+                            Some(0) => ui.label(tr(&self.config, "played_today")),
+                            Some(1) => ui.label(tr(&self.config, "played_yesterday")),
+                            Some(n) => ui.label(i18n::fill(
+                                &tr(&self.config, "played_days"),
+                                &[("n", &n.to_string())],
+                            )),
+                        };
+                        if !g.description.is_empty() {
+                            ui.label(g.description.clone());
+                        }
+                        if g.meta_app_id.is_empty() {
+                            ui.label(tr(&self.config, "card_folder_scan"));
+                        }
+                        if let Some(desc) = self.update_available() {
+                            ui.colored_label(
+                                egui::Color32::from_rgb(240, 200, 120),
+                                format!("Update available: {desc}"),
+                            );
+                        }
                     });
                 });
             });
+            ui.allocate_ui(egui::vec2(ui.available_width(), page_h - 40.0), |ui| {
+                ui.vertical(|ui| {
+                    let local = if g.install_dir.is_empty() {
+                        Vec::new()
+                    } else {
+                        achievements::local_unlocks(std::path::Path::new(&g.install_dir))
+                    };
+                    let mut ach = achievements::load(self.data_root(), &g.app_id);
+                    achievements::apply_local(&mut ach, &local);
+                    if !self.session.token.is_empty()
+                        && !g.meta_app_id.is_empty()
+                        && self.verified_account.is_some()
+                        && self.ach_fetched_for != g.app_id
+                        && !self.ach_inflight
+                    {
+                        self.start_achievement_fetch(g.app_id.clone(), g.meta_app_id.clone());
+                    }
+                    ui.horizontal(|ui| {
+                        self.section_header(ui, &tr(&self.config, "achievements_unlocked_label"));
+                        if ui
+                            .button(tr(&self.config, "achievements_refresh"))
+                            .clicked()
+                        {
+                            self.ach_fetched_for.clear();
+                            self.start_achievement_fetch(g.app_id.clone(), g.meta_app_id.clone());
+                        }
+                    });
+                    if ach.is_empty() {
+                        ui.label(tr(&self.config, "achievements_note"));
+                    } else {
+                        let unlocked = ach.iter().filter(|a| a.unlocked).count();
+                        let total = ach.len();
+                        ui.horizontal(|ui| {
+                            let bar_w = (ui.available_width() - 50.0).max(40.0);
+                            let (rect, _) = ui
+                                .allocate_exact_size(egui::vec2(bar_w, 12.0), egui::Sense::hover());
+                            ui.painter()
+                                .rect_filled(rect, 3.0, egui::Color32::from_gray(55));
+                            if unlocked > 0 {
+                                let filled = egui::Rect::from_min_size(
+                                    rect.min,
+                                    egui::vec2(
+                                        rect.width() * unlocked as f32 / total as f32,
+                                        rect.height(),
+                                    ),
+                                );
+                                ui.painter().rect_filled(
+                                    filled,
+                                    3.0,
+                                    egui::Color32::from_rgb(72, 132, 82),
+                                );
+                            }
+                            ui.label(format!("{unlocked}/{total}"));
+                        });
+                        let shown = ach.iter().take(7).collect::<Vec<_>>();
+                        for a in shown {
+                            let pos = ach.iter().position(|x| std::ptr::eq(x, a)).unwrap_or(0);
+                            let clicked = ui
+                                .horizontal(|ui| {
+                                    let icon_rect = ui
+                                        .allocate_response(
+                                            egui::vec2(14.0, 14.0),
+                                            egui::Sense::hover(),
+                                        )
+                                        .rect;
+                                    ui.painter().circle_filled(
+                                        icon_rect.center(),
+                                        5.0,
+                                        if a.unlocked {
+                                            egui::Color32::from_rgb(120, 200, 120)
+                                        } else {
+                                            egui::Color32::from_gray(110)
+                                        },
+                                    );
+                                    let text = if a.description.is_empty() {
+                                        a.api_name.clone()
+                                    } else {
+                                        a.description.clone()
+                                    };
+                                    let label_color = if a.unlocked {
+                                        egui::Color32::from_rgb(120, 200, 120)
+                                    } else {
+                                        egui::Color32::from_gray(150)
+                                    };
+                                    ui.add(egui::Label::new(
+                                        egui::RichText::new(text).color(label_color),
+                                    ))
+                                    .on_hover_text(if a.unlocked {
+                                        tr(&self.config, "achievements_unlocked")
+                                    } else {
+                                        tr(&self.config, "achievements_locked")
+                                    })
+                                    .clicked()
+                                })
+                                .inner;
+                            if clicked {
+                                self.selected_ach = if self.selected_ach == Some(pos) {
+                                    None
+                                } else {
+                                    Some(pos)
+                                };
+                            }
+                            if self.selected_ach == Some(pos) {
+                                ui.indent("ach_detail", |ui| {
+                                    ui.label(if a.description.is_empty() {
+                                        a.api_name.clone()
+                                    } else {
+                                        a.description.clone()
+                                    });
+                                    ui.label(if a.unlocked {
+                                        tr(&self.config, "achievements_unlocked")
+                                    } else {
+                                        tr(&self.config, "achievements_locked")
+                                    });
+                                });
+                            }
+                        }
+                    }
+                });
             });
         });
-
     }
 }
 
