@@ -655,11 +655,3 @@ pub fn open_browser(url: &str) -> Result<(), String> {
         Err("no browser opener for this platform".into())
     }
 }
-
-/// Run PowerShell hidden (the Windows system dialogs need STA powershell).
-#[cfg(target_os = "windows")]
-pub fn quiet_powershell(script: &str) -> Result<std::process::Output, String> {
-    let mut cmd = quiet(Command::new("powershell"));
-    cmd.args(["-NoProfile", "-Sta", "-Command", script]);
-    cmd.output().map_err(|e| format!("powershell: {e}"))
-}
