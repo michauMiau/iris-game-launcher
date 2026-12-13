@@ -415,7 +415,7 @@ fn live_achievement_fetch() {
         !defs.is_empty(),
         "Bonelab should have achievement definitions"
     );
-    assert!(defs.iter().any(|(api, _)| api == "ACH_THREEGUN"));
+    assert!(defs.iter().any(|(api, _, _)| api == "ACH_THREEGUN"));
     let uid = account_id(token).unwrap();
     let unlocked = unlocked_achievements(token, &uid.to_string()).unwrap();
     eprintln!(

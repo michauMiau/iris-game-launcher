@@ -10,6 +10,8 @@ pub struct Achievement {
     #[serde(default, alias = "name")]
     pub description: String,
     #[serde(default)]
+    pub title: String,
+    #[serde(default)]
     pub unlocked: bool,
 }
 
@@ -76,6 +78,7 @@ pub fn apply_local(achs: &mut Vec<Achievement>, local: &[String]) {
         if !achs.iter().any(|a| &a.api_name == id) {
             achs.push(Achievement {
                 api_name: id.clone(),
+                title: String::new(),
                 description: String::new(),
                 unlocked: true,
             });
@@ -85,7 +88,7 @@ pub fn apply_local(achs: &mut Vec<Achievement>, local: &[String]) {
 
 /// Build the display list from server definitions plus the unlocked sets.
 pub fn merge_server(
-    defs: Vec<(String, String)>,
+    defs: Vec<(String, String, String)>,
     server_unlocked: &[String],
     local: &[String],
 ) -> Vec<Achievement> {
@@ -96,16 +99,18 @@ pub fn merge_server(
         .collect();
     let mut out: Vec<Achievement> = defs
         .into_iter()
-        .map(|(api, desc)| Achievement {
+        .map(|(api, title, description)| Achievement {
             unlocked: unlocked.contains(api.as_str()),
             api_name: api,
-            description: desc,
+            title,
+            description,
         })
         .collect();
     for id in local.iter().chain(server_unlocked.iter()) {
         if !out.iter().any(|a| &a.api_name == id) {
             out.push(Achievement {
                 api_name: id.clone(),
+                title: String::new(),
                 description: String::new(),
                 unlocked: true,
             });

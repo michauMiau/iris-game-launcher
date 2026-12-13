@@ -599,14 +599,15 @@ fn rest_get(url: &str) -> Result<Value, String> {
     serde_json::from_str(&text).map_err(|_| "the store response was not valid JSON".to_string())
 }
 
-/// Achievement definitions for an app (api_name + description) from the REST
-/// endpoint the official app uses; the user bearer suffices, no app secret.
+/// Achievement definitions for an app (api_name + title + description) from
+/// the REST endpoint the official app uses; the user bearer suffices, no app
+/// secret.
 pub fn achievement_definitions(
     bearer: &str,
     app_id: &str,
-) -> Result<Vec<(String, String)>, String> {
+) -> Result<Vec<(String, String, String)>, String> {
     let url = format!(
-        "https://graph.oculus.com/{app_id}/achievement_definitions?access_token={}&fields=api_name,description,id&limit=500",
+        "https://graph.oculus.com/{app_id}/achievement_definitions?access_token={}&fields=api_name,title,description,id&limit=500",
         bearer.trim()
     );
     let v = rest_get(&url)?;
@@ -617,8 +618,9 @@ pub fn achievement_definitions(
             if api.is_empty() {
                 continue;
             }
+            let title = d["title"].as_str().unwrap_or("").to_string();
             let desc = d["description"].as_str().unwrap_or("").to_string();
-            out.push((api, desc));
+            out.push((api, title, desc));
         }
     }
     Ok(out)

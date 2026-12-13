@@ -317,7 +317,7 @@ type FetchSlot =
 /// Background result slots: the token used for the request travels with the
 /// result, so a stale answer from an old login can never merge into the new one.
 type ProbeSlot = std::sync::Arc<std::sync::Mutex<Option<(String, Result<u64, String>)>>>;
-type AchSlot = Slot<(Vec<(String, String)>, Vec<String>)>;
+type AchSlot = Slot<(Vec<(String, String, String)>, Vec<String>)>;
 type SizeSlot = std::sync::Arc<std::sync::Mutex<Option<(usize, Result<(usize, u64), String>)>>>;
 
 struct App {
@@ -6239,10 +6239,12 @@ impl App {
                                             egui::Color32::from_gray(110)
                                         },
                                     );
-                                    let text = if a.description.is_empty() {
-                                        a.api_name.clone()
-                                    } else {
+                                    let text = if !a.title.is_empty() {
+                                        a.title.clone()
+                                    } else if !a.description.is_empty() {
                                         a.description.clone()
+                                    } else {
+                                        a.api_name.clone()
                                     };
                                     let label_color = if a.unlocked {
                                         egui::Color32::from_rgb(120, 200, 120)
@@ -6269,10 +6271,30 @@ impl App {
                             }
                             if self.selected_ach == Some(pos) {
                                 ui.indent("ach_detail", |ui| {
-                                    ui.label(if a.description.is_empty() {
-                                        a.api_name.clone()
-                                    } else {
-                                        a.description.clone()
+                                    ui.horizontal(|ui| {
+                                        ui.strong(format!(
+                                            "{}: ",
+                                            tr(&self.config, "achievements_desc")
+                                        ));
+                                        ui.label(if a.description.is_empty() {
+                                            tr(&self.config, "achievements_unavailable")
+                                        } else {
+                                            a.description.clone()
+                                        });
+                                    });
+                                    ui.horizontal(|ui| {
+                                        ui.strong(format!(
+                                            "{}: ",
+                                            tr(&self.config, "achievements_api_name")
+                                        ));
+                                        ui.label(a.api_name.clone());
+                                    });
+                                    ui.horizontal(|ui| {
+                                        ui.strong(format!(
+                                            "{}: ",
+                                            tr(&self.config, "achievements_unlock_pct")
+                                        ));
+                                        ui.label(tr(&self.config, "achievements_unavailable"));
                                     });
                                     ui.label(if a.unlocked {
                                         tr(&self.config, "achievements_unlocked")

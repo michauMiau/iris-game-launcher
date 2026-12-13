@@ -22,11 +22,13 @@ fn save_load_roundtrip() {
         Achievement {
             api_name: "a".into(),
             description: "Desc A".into(),
+            title: String::new(),
             unlocked: true,
         },
         Achievement {
             api_name: "b".into(),
             description: String::new(),
+            title: String::new(),
             unlocked: false,
         },
     ];
@@ -41,11 +43,13 @@ fn apply_local_marks_and_adds() {
         Achievement {
             api_name: "a".into(),
             description: "A".into(),
+            title: String::new(),
             unlocked: false,
         },
         Achievement {
             api_name: "b".into(),
             description: "B".into(),
+            title: String::new(),
             unlocked: false,
         },
     ];
@@ -58,8 +62,8 @@ fn apply_local_marks_and_adds() {
 #[test]
 fn merge_server_marks_unlocked_and_dedups() {
     let defs = vec![
-        ("a".to_string(), "A".to_string()),
-        ("b".to_string(), "B".to_string()),
+        ("a".to_string(), "A".to_string(), "desc a".to_string()),
+        ("b".to_string(), "B".to_string(), "desc b".to_string()),
     ];
     let merged = achievements::merge_server(
         defs,
