@@ -6310,19 +6310,25 @@ impl App {
                                     // overflow the column: take the width left
                                     // after the icon and wrap the label.
                                     let remaining = (ui.available_width() - 14.0 - 8.0).max(0.0);
-                                    ui.add_sized(
-                                        [remaining, 0.0],
-                                        egui::Label::new(
-                                            egui::RichText::new(text).color(label_color),
+                                    let mut row = ui
+                                        .add_sized(
+                                            [remaining, 0.0],
+                                            egui::Label::new(
+                                                egui::RichText::new(text).color(label_color),
+                                            )
+                                            .wrap(),
                                         )
-                                        .wrap(),
-                                    )
-                                    .on_hover_text(if a.unlocked {
-                                        tr(&self.config, "achievements_unlocked")
-                                    } else {
-                                        tr(&self.config, "achievements_locked")
-                                    })
-                                    .clicked()
+                                        .on_hover_text(if a.unlocked {
+                                            tr(&self.config, "achievements_unlocked")
+                                        } else {
+                                            tr(&self.config, "achievements_locked")
+                                        });
+                                    // A plain label reads as inert text: underline
+                                    // it while hovered so the row looks clickable.
+                                    if row.hovered() {
+                                        row = row.highlight();
+                                    }
+                                    row.clicked()
                                 })
                                 .inner;
                             if clicked {
@@ -6372,14 +6378,21 @@ impl App {
                         ui.horizontal(|ui| {
                             let avail = ui.available_width();
                             ui.add_space((avail - 40.0) * 0.5);
-                            let ar = ui
-                                .allocate_response(egui::vec2(40.0, 16.0), egui::Sense::click())
-                                .rect;
+                            let resp =
+                                ui.allocate_response(egui::vec2(40.0, 16.0), egui::Sense::click());
+                            let ar = resp.rect;
                             let mid = ar.center();
                             let (up, down) = if self.ach_show_all {
                                 (mid + egui::vec2(0.0, 3.0), mid - egui::vec2(0.0, 2.0))
                             } else {
                                 (mid - egui::vec2(0.0, 2.0), mid + egui::vec2(0.0, 3.0))
+                            };
+                            // Brighter on hover so the chevron reads as
+                            // clickable, not decoration.
+                            let chevron_color = if resp.hovered() {
+                                egui::Color32::from_rgb(230, 230, 230)
+                            } else {
+                                egui::Color32::from_gray(150)
                             };
                             ui.painter().add(egui::Shape::convex_polygon(
                                 vec![
@@ -6387,10 +6400,10 @@ impl App {
                                     egui::pos2(mid.x + 5.0, up.y),
                                     egui::pos2(mid.x, down.y),
                                 ],
-                                egui::Color32::from_gray(150),
+                                chevron_color,
                                 egui::Stroke::NONE,
                             ));
-                            if ui.allocate_rect(ar, egui::Sense::click()).clicked() {
+                            if resp.clicked() {
                                 self.ach_show_all = !self.ach_show_all;
                             }
                         });
@@ -7002,7 +7015,7 @@ impl eframe::App for App {
                                 self.token_revealed = !self.token_revealed;
                             }
                         });
-                        ui.label("3. ⟳ refresh library on the main screen fills the list from your account. Open a game, then press Install.");
+                        ui.label("3. Refresh on the main screen fills the list from your account. Open a game, then press Install.");
                         ui.horizontal(|ui| {
                             let name = self
                                 .store
@@ -7092,7 +7105,7 @@ impl eframe::App for App {
                             self.rescan_dirs();
                         }
                         ui.add_enabled_ui(signed_in, |ui| {
-                            if ui.button(tr(&self.config, "refresh_library")).clicked() {
+                            if ui.button(tr(&self.config, "refresh")).clicked() {
                                 self.fetch_owned();
                             }
                         });
