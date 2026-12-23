@@ -21,6 +21,7 @@ mod onboarding;
 mod proton;
 #[cfg(not(target_os = "windows"))]
 mod quirks;
+mod settings;
 mod steam_shortcuts;
 
 #[derive(Serialize, Deserialize, Default)]
@@ -6550,661 +6551,244 @@ impl eframe::App for App {
                 bottom: 8,
             })
             .show(ui, |ui| {
-            if self.onboarding.active {
-                onboarding::render(self, ui);
-                return;
-            }
-            ui.horizontal(|ui| {
-                // App logo beside the title, sized to the heading text.
-                if self.logo_tex.is_none() {
-                    if let Ok(img) =
-                        image::load_from_memory(include_bytes!("../../assets/iris-logo.png"))
-                    {
-                        // Dimensions come from the asset, not hardcoded: the
-                        // transparent rebuild shipped a 480x360 crop and the
-                        // old [256, 256] assert killed startup on first frame.
-                        let rgba = img.to_rgba8();
-                        let w = rgba.width() as usize;
-                        let h = rgba.height() as usize;
-                        let ci = egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba.into_raw());
-                        self.logo_tex =
-                            Some(ctx.load_texture("iris-logo", ci, egui::TextureOptions::default()));
-                        self.logo_aspect = w as f32 / h as f32;
-                    }
+                if self.onboarding.active {
+                    onboarding::render(self, ui);
+                    return;
                 }
-                if let Some(tex) = &self.logo_tex {
-                    let side = ui.style().text_styles[&egui::TextStyle::Heading].size * 1.25;
-                    // Keep the asset's aspect ratio instead of stretching it
-                    // into a square.
-                    let aspect = self.logo_aspect;
-                    ui.add(
-                        egui::Image::new(tex)
-                            .fit_to_exact_size(egui::vec2(side * aspect.max(1.0), side)),
-                    );
-                }
-                let title = if settings {
-                    tr(&self.config, "settings")
-                } else {
-                    "Iris Game Launcher".to_string()
-                };
-                ui.heading(title);
-                // Version right after the title text: small font, inline in
-                // the same horizontal row — no justify/layout claim, which
-                // put it in the middle of the window instead of beside the
-                // heading.
-                let head_size = ui.style().text_styles[&egui::TextStyle::Heading].size;
-                ui.label(
-                    egui::RichText::new(env!("CARGO_PKG_VERSION").trim_end_matches(".0"))
-                        .size(head_size * 0.55),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let library_sel = !settings;
-                    if ui
-                        .selectable_label(library_sel, tr(&self.config, "library"))
-                        .clicked()
-                    {
-                        self.settings_page = false;
-                    }
-                    if ui.selectable_label(settings, tr(&self.config, "settings")).clicked() {
-                        self.settings_page = true;
-                    }
-                });
-            });
-            // Downloads watch at the top: the bottom bar was getting cluttered.
-            if self.dl_inflight {
-                let (done, total, bytes, tot) = *self.dl_progress.lock().unwrap();
-                let frac = if tot > 0 {
-                    (bytes as f64 / tot as f64) as f32
-                } else {
-                    0.0
-                }
-                ;
                 ui.horizontal(|ui| {
-                    let name = self
-                        .store
-                        .apps
-                        .iter()
-                        .find(|e| e.app_id == self.dl_key)
-                        .map(|e| e.name.clone())
-                        .unwrap_or_else(|| self.dl_label.clone());
-                    ui.label(i18n::fill(
-                        &i18n::text(i18n::parse(&self.config.lang), "downloading_x"),
-                        &[("name", &name)],
-                    ));
-                    // The percent text inside the bar collided with the
-                    // animated strip; keep counts beside the bar instead.
-                    ui.label(format!(
-                        "{:.0}% · {done}/{total} files · {} of {}",
-                        frac * 100.0,
-                        human_bytes(bytes),
-                        human_bytes(tot)
-                    ));
-                    ui.add(
-                        egui::ProgressBar::new(frac)
-                            .text(String::new())
-                            .animate(true)
-                            .desired_width(ui.available_width().min(260.0)),
-                    );
-                    if ui.button(tr(&self.config, "cancel_download")).clicked() {
-                        self.dl_stop.store(true, std::sync::atomic::Ordering::Relaxed);
-                        self.status =
-                            "cancel requested — the download stops after the current part".into();
+                    // App logo beside the title, sized to the heading text.
+                    if self.logo_tex.is_none() {
+                        if let Ok(img) =
+                            image::load_from_memory(include_bytes!("../../assets/iris-logo.png"))
+                        {
+                            // Dimensions come from the asset, not hardcoded: the
+                            // transparent rebuild shipped a 480x360 crop and the
+                            // old [256, 256] assert killed startup on first frame.
+                            let rgba = img.to_rgba8();
+                            let w = rgba.width() as usize;
+                            let h = rgba.height() as usize;
+                            let ci =
+                                egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba.into_raw());
+                            self.logo_tex = Some(ctx.load_texture(
+                                "iris-logo",
+                                ci,
+                                egui::TextureOptions::default(),
+                            ));
+                            self.logo_aspect = w as f32 / h as f32;
+                        }
                     }
+                    if let Some(tex) = &self.logo_tex {
+                        let side = ui.style().text_styles[&egui::TextStyle::Heading].size * 1.25;
+                        // Keep the asset's aspect ratio instead of stretching it
+                        // into a square.
+                        let aspect = self.logo_aspect;
+                        ui.add(
+                            egui::Image::new(tex)
+                                .fit_to_exact_size(egui::vec2(side * aspect.max(1.0), side)),
+                        );
+                    }
+                    let title = if settings {
+                        tr(&self.config, "settings")
+                    } else {
+                        "Iris Game Launcher".to_string()
+                    };
+                    ui.heading(title);
+                    // Version right after the title text: small font, inline in
+                    // the same horizontal row — no justify/layout claim, which
+                    // put it in the middle of the window instead of beside the
+                    // heading.
+                    let head_size = ui.style().text_styles[&egui::TextStyle::Heading].size;
+                    ui.label(
+                        egui::RichText::new(env!("CARGO_PKG_VERSION").trim_end_matches(".0"))
+                            .size(head_size * 0.55),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let library_sel = !settings;
+                        if ui
+                            .selectable_label(library_sel, tr(&self.config, "library"))
+                            .clicked()
+                        {
+                            self.settings_page = false;
+                        }
+                        if ui
+                            .selectable_label(settings, tr(&self.config, "settings"))
+                            .clicked()
+                        {
+                            self.settings_page = true;
+                        }
+                    });
                 });
-            }
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                if settings {
-                    let sect_w = ui.available_width();
-                    egui::Frame::group(ui.style()).show(ui, |ui| {
-                        ui.set_min_width(sect_w);
-                        ui.set_max_width(sect_w);
-                        ui.label(tr(&self.config, "settings_appearance"));
-                        ui.horizontal(|ui| {
-                            // One dropdown per selector instead of a row of
-                            // buttons: the current value is the button label.
-                            ui.label(tr(&self.config, "theme"));
-                            let cur_theme = tr(&self.config, &format!("theme_{}", self.config.theme));
-                            ui.menu_button(cur_theme, |ui| {
-                                for th in ["dark", "light", "solarized"] {
-                                    if ui.button(tr(&self.config, &format!("theme_{th}"))).clicked() {
-                                        self.config.theme = th.to_string();
-                                        self.save_config();
-                                        ui.close();
+                // Downloads watch at the top: the bottom bar was getting cluttered.
+                if self.dl_inflight {
+                    let (done, total, bytes, tot) = *self.dl_progress.lock().unwrap();
+                    let frac = if tot > 0 {
+                        (bytes as f64 / tot as f64) as f32
+                    } else {
+                        0.0
+                    };
+                    ui.horizontal(|ui| {
+                        let name = self
+                            .store
+                            .apps
+                            .iter()
+                            .find(|e| e.app_id == self.dl_key)
+                            .map(|e| e.name.clone())
+                            .unwrap_or_else(|| self.dl_label.clone());
+                        ui.label(i18n::fill(
+                            &i18n::text(i18n::parse(&self.config.lang), "downloading_x"),
+                            &[("name", &name)],
+                        ));
+                        // The percent text inside the bar collided with the
+                        // animated strip; keep counts beside the bar instead.
+                        ui.label(format!(
+                            "{:.0}% · {done}/{total} files · {} of {}",
+                            frac * 100.0,
+                            human_bytes(bytes),
+                            human_bytes(tot)
+                        ));
+                        ui.add(
+                            egui::ProgressBar::new(frac)
+                                .text(String::new())
+                                .animate(true)
+                                .desired_width(ui.available_width().min(260.0)),
+                        );
+                        if ui.button(tr(&self.config, "cancel_download")).clicked() {
+                            self.dl_stop
+                                .store(true, std::sync::atomic::Ordering::Relaxed);
+                            self.status =
+                                "cancel requested — the download stops after the current part"
+                                    .into();
+                        }
+                    });
+                }
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        if settings {
+                            self.settings_page(ui);
+                        } else if let Some(idx) =
+                            self.open_game.filter(|i| self.store.apps.get(*i).is_some())
+                        {
+                            self.game_page(&ctx, ui, idx);
+                        } else {
+                            ui.horizontal(|ui| {
+                                let signed_in = !self.session.token.is_empty();
+                                if ui.button(tr(&self.config, "rescan_folders")).clicked() {
+                                    self.rescan_dirs();
+                                }
+                                ui.add_enabled_ui(signed_in, |ui| {
+                                    if ui.button(tr(&self.config, "refresh")).clicked() {
+                                        self.fetch_owned();
+                                    }
+                                });
+                                if self.fetch_inflight {
+                                    // Truthful: a library already on screen is not
+                                    // "loading" — a refresh in flight is a refresh.
+                                    if self.store.apps.is_empty() {
+                                        ui.label(tr(&self.config, "loading_library"));
+                                    } else {
+                                        ui.label(tr(&self.config, "refreshing_library"));
                                     }
                                 }
                             });
-                            ui.label(tr(&self.config, "language"));
-                            let cur_lang = tr(&self.config, &format!("lang_{}", self.config.lang));
-                            ui.menu_button(cur_lang, |ui| {
-                                for code in ["en", "pl"] {
-                                    if ui.button(tr(&self.config, &format!("lang_{code}"))).clicked() {
-                                        self.config.lang = code.to_string();
-                                        self.save_config();
-                                        ui.close();
-                                    }
-                                }
+                            let mut order: Vec<usize> = (0..self.store.apps.len()).collect();
+                            order.sort_by(|a, b| {
+                                self.store.apps[*b]
+                                    .last_played
+                                    .cmp(&self.store.apps[*a].last_played)
+                                    .then_with(|| {
+                                        self.store.apps[*a].name.cmp(&self.store.apps[*b].name)
+                                    })
                             });
-                            if ui.button(tr(&self.config, "onboard_setup_guide")).clicked() {
-                                self.onboarding = onboarding::Onboarding::new(true);
-                                self.settings_page = false;
+                            let covers = self.data_root().join("covers");
+                            if self.store.apps.is_empty() {
+                                ui.label(tr(&self.config, "library_empty"));
                             }
-                        });
-                    });
-                    egui::Frame::group(ui.style()).show(ui, |ui| {
-                        ui.set_min_width(sect_w);
-                        ui.set_max_width(sect_w);
-                        ui.label(tr(&self.config, "settings_folders"));
-                        ui.label(tr(&self.config, "prefix_dir"));
-                        ui.horizontal(|ui| {
-                            if ui.add(
-                            egui::TextEdit::singleline(&mut self.config.prefix_dir)
-                                .desired_width(ui.available_width() - 90.0),
-                        )
-                        .changed()
-                        {
-                                self.save_config();
-                            }
-                            if ui.button(tr(&self.config, "pick_folder")).clicked() {
-                                let start = if self.config.prefix_dir.is_empty() {
-                                    std::path::PathBuf::from("/")
-                                } else {
-                                    PathBuf::from(self.config.prefix_dir.trim())
-                                };
-                                self.pick_dir(start, DirTarget::PrefixDir);
-                            }
-                        });
-                        #[cfg(not(target_os = "windows"))]
-                        {
-                            ui.label(tr(&self.config, "wine_binary_hint"));
-                            if ui.add(
-                            egui::TextEdit::singleline(&mut self.config.wine_binary)
-                                .desired_width(ui.available_width()),
-                        )
-                        .changed()
-                        {
-                                self.save_config();
-                            }
-                        }
-                        ui.label(tr(&self.config, "download_dir_hint"));
-                        ui.horizontal(|ui| {
-                            if ui.add(
-                            egui::TextEdit::singleline(&mut self.config.download_dir)
-                                .desired_width(ui.available_width() - 90.0),
-                        )
-                        .changed()
-                        {
-                                self.save_config();
-                            }
-                            if ui.button(tr(&self.config, "pick_folder")).clicked() {
-                                let start = if self.config.download_dir.is_empty() {
-                                    std::path::PathBuf::from("/")
-                                } else {
-                                    PathBuf::from(self.config.download_dir.trim())
-                                };
-                                self.pick_dir(start, DirTarget::DownloadDir);
-                            }
-                        });
-                        if ui.button(tr(&self.config, "import_game")).clicked() {
-                            let start = if !self.config.download_dir.is_empty() {
-                                PathBuf::from(self.config.download_dir.trim())
-                            } else {
-                                PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".into()))
-                            };
-                            self.pick_dir(start, DirTarget::Import);
-                        }
-                        if ui.button(tr(&self.config, "open_download_dir")).clicked() {
-                            let dir = PathBuf::from(&self.config.download_dir);
-                            self.status = match open_folder(&dir) {
-                                Ok(()) => format!("opened {}", dir.display()),
-                                Err(e) => e,
-                            };
-                        }
-                        if ui.button(tr(&self.config, "open_log_file")).clicked() {
-                            if let Some(p) = auth::log_path() {
-                                self.status = match open_folder(Path::new(&p)) {
-                                    Ok(()) => format!("opened log folder: {p}"),
-                                    Err(e) => e,
-                                };
-                            }
-                        }
-                    });
-                    #[cfg(not(target_os = "windows"))]
-                    egui::Frame::group(ui.style()).show(ui, |ui| {
-                        ui.set_min_width(sect_w);
-                        ui.set_max_width(sect_w);
-                        ui.label(tr(&self.config, "settings_proton"));
-                        ui.label(tr(&self.config, "proton_dirs_hint"));
-                            let joined = self.config.proton_dirs.join("\n");
-                            let mut text = joined.clone();
-                            if ui
-                                .add(
-                                    egui::TextEdit::multiline(&mut text)
-                                        .desired_width(ui.available_width()),
-                                )
-                                .changed()
-                            {
-                                self.config.proton_dirs = text
-                                    .lines()
-                                    .map(|l| l.trim().to_string())
-                                    .filter(|l| !l.is_empty())
-                                    .collect();
-                                self.save_config();
-                            }
-                            let found = detect_protons(&self.config.proton_dirs);
-                            if found.is_empty() {
-                                ui.label(tr(&self.config, "no_proton_found"));
-                            }
-                            // Dropdown instead of a radio wall; paths shown short.
-                            let picked = if self.config.proton_selected.is_empty() {
-                                "own wine".to_string()
-                            } else {
-                                short_path(&self.config.proton_selected)
-                            };
-                            egui::ComboBox::from_id_salt("proton_runtime")
-                                .selected_text(picked)
-                                .show_ui(ui, |ui| {
-                                    if ui
-                                        .selectable_value(
-                                            &mut self.config.proton_selected,
-                                            String::new(),
-                                            "own wine",
-                                        )
-                                        .changed()
-                                    {
-                                        self.save_config();
-                                    }
-                                    for p in found.clone() {
-                                        if ui
-                                            .selectable_value(
-                                                &mut self.config.proton_selected,
-                                                p.clone(),
-                                                short_path(&p),
-                                            )
-                                            .changed()
+                            // Responsive vertical cards: column count follows the
+                            // panel width, cards fill it, no cropped dead space.
+                            let avail_w = ui.available_width();
+                            let gap = 10.0_f32;
+                            let cols = ((avail_w + gap) / (170.0 + gap)).floor().max(1.0) as usize;
+                            let card_w = ((avail_w - gap * (cols - 1) as f32) / cols as f32)
+                                .clamp(90.0_f32.min(avail_w), avail_w);
+                            let card_h = card_w * 4.0 / 3.0 + 30.0;
+                            for chunk in order.chunks(cols) {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = gap;
+                                    for &idx in chunk {
+                                        let key = {
+                                            let g = &self.store.apps[idx];
+                                            if g.meta_app_id.is_empty() {
+                                                g.app_id.clone()
+                                            } else {
+                                                g.meta_app_id.clone()
+                                            }
+                                        };
+                                        let name = self.store.apps[idx].name.clone();
+                                        let resp = ui.allocate_response(
+                                            egui::vec2(card_w, card_h),
+                                            egui::Sense::click(),
+                                        );
+                                        let rect = resp.rect;
+                                        let cover_rect = egui::Rect::from_min_max(
+                                            rect.min,
+                                            egui::pos2(rect.max.x, rect.max.y - 26.0),
+                                        );
+                                        if let Some(tex) =
+                                            cover_texture(&ctx, &covers, &key, &mut self.tex_cache)
+                                                .filter(|_| !self.covers_off)
                                         {
-                                            self.save_config();
+                                            let uv = egui::Rect::from_min_max(
+                                                egui::pos2(0.0, 0.0),
+                                                egui::pos2(1.0, 1.0),
+                                            );
+                                            ui.painter().image(
+                                                tex.id(),
+                                                cover_rect,
+                                                uv,
+                                                egui::Color32::WHITE,
+                                            );
+                                        } else {
+                                            ui.painter().rect_filled(
+                                                cover_rect,
+                                                6.0,
+                                                egui::Color32::from_gray(40),
+                                            );
+                                        }
+                                        if self.selected == idx {
+                                            ui.painter().rect_stroke(
+                                                rect,
+                                                6.0,
+                                                egui::Stroke::new(
+                                                    2.0_f32,
+                                                    egui::Color32::from_gray(200),
+                                                ),
+                                                egui::StrokeKind::Outside,
+                                            );
+                                        }
+                                        // The cover is the whole card; the painted line
+                                        // is the name only. Install state lives on the
+                                        // game page and in the ⋯ menu, not under the title.
+                                        let short: String = name.chars().take(26).collect();
+                                        let line = short.clone();
+                                        ui.painter().text(
+                                            egui::pos2(rect.min.x + 4.0, rect.max.y - 4.0),
+                                            egui::Align2::LEFT_BOTTOM,
+                                            &line,
+                                            egui::FontId::default(),
+                                            egui::Color32::from_gray(210),
+                                        );
+                                        if resp.clicked() {
+                                            self.selected = idx;
+                                            self.selected_branch = 0;
+                                            self.open_game = Some(idx);
                                         }
                                     }
                                 });
-                            ui.label(format!(
-                                "launcher runtime: {}",
-                                if self.config.proton_selected.is_empty() {
-                                    "wine"
-                                } else {
-                                    "proton"
-                                }
-                            ));
-                            if ui.button(tr(&self.config, "proton_pick_folder")).clicked() {
-                                let start = if !self.config.proton_dirs.is_empty() {
-                                    PathBuf::from(&self.config.proton_dirs[0])
-                                } else {
-                                    PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/".into()))
-                                };
-                                self.pick_dir(start, DirTarget::ProtonDirs);
-                            }
-                    });
-                        #[cfg(not(target_os = "windows"))]
-                        egui::Frame::group(ui.style()).show(ui, |ui| {
-                        ui.set_min_width(sect_w);
-                        ui.set_max_width(sect_w);
-                            ui.label(tr(&self.config, "proton_ge_hint"));
-                            ui.label(tr(&self.config, "proton_ge_reco"));
-                            if ui.button(tr(&self.config, "choose_proton_version")).clicked() {
-                                self.proton_popup = true;
-                                if self.proton_releases.is_empty() {
-                                    self.load_releases("GloriousEggroll/proton-ge-custom");
-                                }
-                            }
-                        });
-                    egui::Frame::group(ui.style()).show(ui, |ui| {
-                        ui.set_min_width(sect_w);
-                        ui.set_max_width(sect_w);
-                        ui.label(tr(&self.config, "settings_data"));
-                        ui.label(i18n::fill(&tr(&self.config, "data_root"), &[("root", &self.store_path.parent().unwrap_or(Path::new(".")).display().to_string())]));
-                        if ui.button(tr(&self.config, "save_config")).clicked() {
-                            match serde_json::to_string_pretty(&self.config) {
-                                Ok(s) => {
-                                    // "config saved" must mean the bytes landed;
-                                    // .ok() hid write failures behind a green lie.
-                                    match std::fs::write(&self.config_path, s) {
-                                        Ok(()) => self.status = "config saved".into(),
-                                        Err(e) => self.status = format!("could not save config: {e}"),
-                                    }
-                                }
-                                Err(e) => self.status = format!("config error: {e}"),
                             }
                         }
                     });
-                    egui::Frame::group(ui.style()).show(ui, |ui| {
-                        ui.set_min_width(sect_w);
-                        ui.set_max_width(sect_w);
-                        ui.label(tr(&self.config, "login_header"));
-                        ui.label(tr(&self.config, "login_step_1"));
-                        ui.horizontal(|ui| {
-                            #[cfg(target_os = "linux")]
-                            {
-                                let owner = auth::handler_owner();
-                                let label = if owner == "other" {
-                                    tr(&self.config, "handler_repoint")
-                                } else {
-                                    tr(&self.config, "handler_set")
-                                };
-                                if owner != "launcher" && ui.button(label).clicked() {
-                                    match auth::install_oculus_handler(&self.config.lang) {
-                                        Ok(p) => self.status = i18n::fill(
-                                            tr(&self.config, "login_link_handler").as_str(),
-                                            &[("status", &p)],
-                                        ),
-                                        Err(e) => self.status = i18n::fill(
-                                            tr(&self.config, "handler_install_failed").as_str(),
-                                            &[("msg", &e)],
-                                        ),
-                                    }
-                                }
-                            }
-                            #[cfg(target_os = "windows")]
-                            {
-                                let owner = auth::handler_owner();
-                                let label = if owner == "launcher" {
-                                    tr(&self.config, "handler_give_back")
-                                } else {
-                                    tr(&self.config, "handler_take")
-                                };
-                                if ui.button(label).clicked() {
-                                    let res = if auth::handler_owner() == "launcher" {
-                                        auth::uninstall_oculus_handler(&self.config.lang)
-                                    } else {
-                                        auth::install_oculus_handler(&self.config.lang)
-                                    };
-                                    match res {
-                                        Ok(p) => self.status = i18n::fill(
-                                            tr(&self.config, "login_link_handler").as_str(),
-                                            &[("status", &p)],
-                                        ),
-                                        Err(e) => self.status = i18n::fill(
-                                            tr(&self.config, "handler_change_failed").as_str(),
-                                            &[("msg", &e)],
-                                        ),
-                                    }
-                                }
-                            }
-                        });
-                        #[cfg(any(target_os = "linux", target_os = "windows"))]
-                        ui.label(i18n::fill(
-                            &tr(&self.config, "login_link_handler"),
-                            &[("status", &auth::handler_status(&self.config.lang))],
-                        ));
-                        #[cfg(any(target_os = "linux", target_os = "windows"))]
-                        if auth::handler_owner() != "official" {
-                            ui.label(
-                                egui::RichText::new(tr(&self.config, "handler_warning"))
-                                    .small()
-                                    .weak(),
-                            );
-                        }
-                        ui.label(tr(&self.config, "login_step_2"));
-                        ui.horizontal(|ui| {
-                            if ui.button(tr(&self.config, "login_btn")).clicked() {
-                                self.login_in_browser();
-                            }
-                            if ui.button(tr(&self.config, "check_login")).clicked() {
-                                // Ask the store whether this token still works.
-                                // The answer lands in the status line and the
-                                // bottom marker (green only when confirmed).
-                                if self.session.token.is_empty() {
-                                    self.status = "paste a login token first".into();
-                                } else {
-                                    self.start_probe();
-                                }
-                            }
-                        });
-                        ui.label(tr(&self.config, "login_step_3"));
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.callback_url)
-                                .hint_text(tr(&self.config, "login_link_hint"))
-                                .desired_width(320.0),
-                        );
-                        let resp = ui.add(
-                            egui::TextEdit::singleline(&mut self.session.native_sso_manual)
-                                .hint_text("paste a login token here only if Apply says it did not match")
-                                .desired_width(320.0),
-                        );
-                        if resp.changed() {
-                            // Handler processes read this field from
-                            // session.json, so an unsaved paste could never
-                            // rescue a hash mismatch.
-                            self.save_session();
-                        }
-                        ui.horizontal(|ui| {
-                            if ui.button(tr(&self.config, "apply_btn")).clicked() {
-                                self.redeem_callback();
-                            }
-                            if ui.button(tr(&self.config, "logout")).clicked() {
-                                self.logout_ask = true;
-                            }
-                        });
-                        ui.label(format!(
-                            "token: {}  browser login params: {}",
-                            if self.session.token.is_empty() { "none" } else { "present" },
-                            if self.session.frl_request.is_empty() {
-                                "none"
-                            } else if self.session.callback_attempted {
-                                "stored, last attempt failed"
-                            } else {
-                                "stored, not applied"
-                            }
-                        ));
-                        ui.label(i18n::fill(&tr(&self.config, "token_kind"), &[("kind", token_kind(&self.session.token))]));
-                        // Persist on change like the store-id field: closing the
-                        // app without saving used to discard the paste. The token
-                        // is masked by default; reveal shows what got pasted.
-                        ui.horizontal(|ui| {
-                            let mut edit =
-                                egui::TextEdit::singleline(&mut self.session.token)
-                                    .desired_width(300.0);
-                            if !self.token_revealed {
-                                edit = edit.password(true);
-                            }
-                            if ui.add(edit).changed() {
-                                self.save_session();
-                            }
-                            if ui
-                                .button(if self.token_revealed { "hide" } else { "reveal" })
-                                .clicked()
-                            {
-                                self.token_revealed = !self.token_revealed;
-                            }
-                        });
-                        ui.label("3. Refresh on the main screen fills the list from your account. Open a game, then press Install.");
-                        ui.horizontal(|ui| {
-                            let name = self
-                                .store
-                                .apps
-                                .get(self.selected)
-                                .map(|g| g.name.clone())
-                                .unwrap_or_else(|| "nothing selected".into());
-                            ui.label(format!("Store id of selected ({name}):"));
-                            if let Some(g) = self.store.apps.get_mut(self.selected) {
-                                // Persist the edit right away: closing Settings without
-                                // another action used to drop the typed id silently.
-                                if ui.text_edit_singleline(&mut g.meta_app_id).changed() {
-                                    self.save_store();
-                                }
-                            }
-                        });
-                        if let Some(id) = self.verified_account {
-                            ui.horizontal(|ui| {
-                                ui.label(account_id_label(id, self.account_id_revealed));
-                                if ui
-                                    .button(if self.account_id_revealed { "hide" } else { "reveal" })
-                                    .clicked()
-                                {
-                                    self.account_id_revealed = !self.account_id_revealed;
-                                }
-                            });
-                        }
-                    });
-                    #[cfg(target_os = "windows")]
-                    egui::Frame::group(ui.style()).show(ui, |ui| {
-                        ui.set_min_width(sect_w);
-                        ui.set_max_width(sect_w);
-                        ui.label(tr(&self.config, "revive_section"));
-                            ui.horizontal(|ui| {
-                                if ui.button(tr(&self.config, "revive_download")).clicked() {
-                                    self.download_revive_setup();
-                                }
-                                if ui.button(tr(&self.config, "revive_run_installer")).clicked() {
-                                    self.run_revive_installer();
-                                }
-                                if ui.button(tr(&self.config, "revive_find")).clicked() {
-                                    self.find_revive_layer();
-                                }
-                            });
-                            ui.label(tr(&self.config, "revive_vendor_hint"));
-                            ui.horizontal(|ui| {
-                                if ui.button(tr(&self.config, "revive_vendor_takeover")).clicked() {
-                                    self.take_meta_runtime();
-                                }
-                                if ui.button(tr(&self.config, "revive_vendor_revert")).clicked() {
-                                    self.restore_meta_runtime();
-                                }
-                            });
-                            ui.label(tr(&self.config, "revive_dll_hint"));
-                            let mut text = self.config.revive_dll.clone();
-                            if ui
-                                .add(
-                                    egui::TextEdit::singleline(&mut text)
-                                        .hint_text("LibOVRRT64_1.dll path")
-                                        .desired_width(320.0),
-                                )
-                                .changed()
-                            {
-                                self.config.revive_dll = text.trim().to_string();
-                                self.save_config();
-                            }
-                            ui.label(tr(&self.config, "ovr_server_hint"));
-                            let mut stext = self.config.ovr_server.clone();
-                            if ui
-                                .add(
-                                    egui::TextEdit::singleline(&mut stext)
-                                        .hint_text("OVRServer_x64.exe path (optional)")
-                                        .desired_width(320.0),
-                                )
-                                .changed()
-                            {
-                                self.config.ovr_server = stext.trim().to_string();
-                                self.save_config();
-                            }
-                        });
-                } else if let Some(idx) = self.open_game.filter(|i| self.store.apps.get(*i).is_some()) {
-                    self.game_page(&ctx, ui, idx);
-                } else {
-                    ui.horizontal(|ui| {
-                        let signed_in = !self.session.token.is_empty();
-                        if ui.button(tr(&self.config, "rescan_folders")).clicked() {
-                            self.rescan_dirs();
-                        }
-                        ui.add_enabled_ui(signed_in, |ui| {
-                            if ui.button(tr(&self.config, "refresh")).clicked() {
-                                self.fetch_owned();
-                            }
-                        });
-                        if self.fetch_inflight {
-                            // Truthful: a library already on screen is not
-                            // "loading" — a refresh in flight is a refresh.
-                            if self.store.apps.is_empty() {
-                                ui.label(tr(&self.config, "loading_library"));
-                            } else {
-                                ui.label(tr(&self.config, "refreshing_library"));
-                            }
-                        }
-                    });
-                    let mut order: Vec<usize> = (0..self.store.apps.len()).collect();
-                    order.sort_by(|a, b| {
-                        self.store.apps[*b]
-                            .last_played
-                            .cmp(&self.store.apps[*a].last_played)
-                            .then_with(|| self.store.apps[*a].name.cmp(&self.store.apps[*b].name))
-                    });
-                    let covers = self.data_root().join("covers");
-                    if self.store.apps.is_empty() {
-                        ui.label(tr(&self.config, "library_empty"));
-                    }
-                    // Responsive vertical cards: column count follows the
-                    // panel width, cards fill it, no cropped dead space.
-                    let avail_w = ui.available_width();
-                    let gap = 10.0_f32;
-                    let cols = ((avail_w + gap) / (170.0 + gap)).floor().max(1.0) as usize;
-                    let card_w = ((avail_w - gap * (cols - 1) as f32) / cols as f32)
-                        .clamp(90.0_f32.min(avail_w), avail_w);
-                    let card_h = card_w * 4.0 / 3.0 + 30.0;
-                    for chunk in order.chunks(cols) {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = gap;
-                            for &idx in chunk {
-                                let key = {
-                                    let g = &self.store.apps[idx];
-                                    if g.meta_app_id.is_empty() {
-                                        g.app_id.clone()
-                                    } else {
-                                        g.meta_app_id.clone()
-                                    }
-                                };
-                                let name = self.store.apps[idx].name.clone();
-                                let resp =
-                                    ui.allocate_response(egui::vec2(card_w, card_h), egui::Sense::click());
-                                let rect = resp.rect;
-                                let cover_rect = egui::Rect::from_min_max(
-                                    rect.min,
-                                    egui::pos2(rect.max.x, rect.max.y - 26.0),
-                                );
-                                if let Some(tex) =
-                                    cover_texture(&ctx, &covers, &key, &mut self.tex_cache).filter(|_| !self.covers_off)
-                                {
-                                    let uv = egui::Rect::from_min_max(
-                                        egui::pos2(0.0, 0.0),
-                                        egui::pos2(1.0, 1.0),
-                                    );
-                                    ui.painter()
-                                        .image(tex.id(), cover_rect, uv, egui::Color32::WHITE);
-                                } else {
-                                    ui.painter().rect_filled(
-                                        cover_rect,
-                                        6.0,
-                                        egui::Color32::from_gray(40),
-                                    );
-                                }
-                                if self.selected == idx {
-                                    ui.painter().rect_stroke(
-                                        rect,
-                                        6.0,
-                                        egui::Stroke::new(2.0_f32, egui::Color32::from_gray(200)),
-                                        egui::StrokeKind::Outside,
-                                    );
-                                }
-                                // The cover is the whole card; the painted line
-                                // is the name only. Install state lives on the
-                                // game page and in the ⋯ menu, not under the title.
-                                let short: String = name.chars().take(26).collect();
-                                let line = short.clone();
-                                ui.painter().text(
-                                    egui::pos2(rect.min.x + 4.0, rect.max.y - 4.0),
-                                    egui::Align2::LEFT_BOTTOM,
-                                    &line,
-                                    egui::FontId::default(),
-                                    egui::Color32::from_gray(210),
-                                );
-                                if resp.clicked() {
-                                    self.selected = idx;
-                                    self.selected_branch = 0;
-                                    self.open_game = Some(idx);
-                                }
-                            }
-                        });
-                    }
-                }
             });
-        });
         // Stop dialog: killing a game takes its whole Wine/Proton tree, so
         // the button asks first instead of stopping on the click.
         if self.stop_ask.is_some() {
