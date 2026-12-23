@@ -127,24 +127,28 @@ fn toggles_touch_only_their_own_entry() {
 #[test]
 fn protonfixes_always_gets_a_numeric_game_id() {
     // GE-Proton's protonfixes calls exit() when no id is found, which would
-    // abort the game launch outright.
-    // GE-Proton's protonfixes calls exit() when no id is found, which would
     // abort the game launch outright. Fusion does NOT use this id: it
     // initialises Steamworks under SteamVR's app id 250820, handled by the
     // per-game fusion_quirk in launch().
     assert_eq!(
-        steam_app_id_for("Bonelab", "5088709007839657"),
+        crate::quirks::steam_app_id_for("Bonelab", "5088709007839657", false),
         "5088709007839657"
     );
-    assert_eq!(steam_app_id_for("Boneworks", "1234567890"), "1234567890");
-    let synth = steam_app_id_for("stress-level-zero-inc-boneworks", "");
+    assert_eq!(
+        crate::quirks::steam_app_id_for("Boneworks", "1234567890", false),
+        "1234567890"
+    );
+    let synth = crate::quirks::steam_app_id_for("stress-level-zero-inc-boneworks", "", false);
     assert_eq!(
         synth.len(),
         10,
         "synthetic ids stay outside the real Steam id space"
     );
     assert!(synth.chars().all(|c| c.is_ascii_digit()));
-    assert_ne!(synth, steam_app_id_for("Bonelab rip copy", ""));
+    assert_ne!(
+        synth,
+        crate::quirks::steam_app_id_for("Bonelab rip copy", "", false)
+    );
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -152,7 +156,11 @@ fn protonfixes_always_gets_a_numeric_game_id() {
 fn fusion_quirk_uses_steamvr_app_id() {
     // Fusion's SteamVR networking layer initialises Steamworks under
     // SteamVR's app id 250820, not the game's own id.
-    assert_eq!(FUSION_STEAM_APP_ID, "250820");
+    assert_eq!(crate::quirks::FUSION_STEAM_APP_ID, "250820");
+    assert_eq!(
+        crate::quirks::steam_app_id_for("Bonelab", "5088709007839657", true),
+        "250820"
+    );
 }
 
 #[cfg(not(target_os = "windows"))]

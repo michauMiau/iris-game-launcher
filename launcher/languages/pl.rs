@@ -65,6 +65,7 @@ pub(crate) const PL: &[(&str, &str)] = &[
     ("update", "Aktualizacja"),
     ("update_available", "Dostępna aktualizacja: {desc}"),
     ("fusion_quirk", "Sieć Fusion (app id SteamVR)"),
+    ("menu_section_quirks", "Quirks"),
     ("rescan_folders", "Reskanuj foldery"),
     ("refresh_library", "⟳ odśwież bibliotekę"),
     ("loading_library", "ładowanie biblioteki…"),

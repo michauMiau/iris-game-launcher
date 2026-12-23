@@ -19,6 +19,8 @@ mod fetcher;
 mod i18n;
 mod onboarding;
 mod proton;
+#[cfg(not(target_os = "windows"))]
+mod quirks;
 mod steam_shortcuts;
 
 #[derive(Serialize, Deserialize, Default)]
@@ -720,35 +722,6 @@ fn wine_vr_registry_gate(prefix: &std::path::Path, proton_script: &std::path::Pa
         _ => auth::log_line("could not create the Wine VR registry key; XR may stay off in this prefix"),
     }
 }
-
-/// protonfixes (GE-Proton) aborts the whole launch when no numeric game id
-/// is in the environment, so every Proton run gets one: the store app id if
-/// it is numeric, otherwise a synthetic 10-digit hash far outside the real
-/// Steam app id space so no other game's fixes can match.
-#[cfg(not(target_os = "windows"))]
-#[cfg_attr(target_os = "windows", allow(dead_code))]
-fn steam_app_id_for(name: &str, app_id: &str) -> String {
-    // The store id when numeric, otherwise a synthetic id outside the real
-    // Steam app id space so no other game's fixes can match. Fusion does
-    // NOT use this: it initialises Steamworks under SteamVR's app id
-    // (250820), handled by the per-game fusion_quirk in launch().
-    let digits: String = app_id.chars().filter(|c| c.is_ascii_digit()).collect();
-    if !digits.is_empty() {
-        return digits;
-    }
-    let mut h: u64 = 0xcbf29ce4842223b6;
-    for b in name.as_bytes() {
-        h ^= *b as u64;
-        h = h.wrapping_mul(0x100000001b3);
-    }
-    (h % 9_000_000_000 + 1_000_000_000).to_string()
-}
-
-/// Fusion's SteamVR networking layer initialises Steamworks under SteamVR's
-/// app id (250820), not the game's own id (LabFusion SteamVRNetworkLayer).
-/// Only games with the fusion_quirk opt-in get this; off by default.
-#[cfg(not(target_os = "windows"))]
-const FUSION_STEAM_APP_ID: &str = "250820";
 
 /// True when a /proc cmdline belongs to the Steam client binary. Pure so
 /// the detection is testable without a live Steam process.
@@ -4830,10 +4803,11 @@ impl App {
             prefix_env(&mut cmd, &prefix);
             #[cfg(not(target_os = "windows"))]
             if use_proton {
+                cmd.env(
+                    "SteamAppId",
+                    quirks::steam_app_id_for(&g.name, &g.app_id, g.fusion_quirk),
+                );
                 if g.fusion_quirk {
-                    // Fusion initialises Steamworks under SteamVR's app id
-                    // (250820), not the game's own id. Opt-in per game only.
-                    cmd.env("SteamAppId", FUSION_STEAM_APP_ID);
                     auth::log_line(
                         "fusion_quirk on: SteamAppId 250820 (SteamVR) — Fusion needs the Steam client running",
                     );
@@ -4842,8 +4816,6 @@ impl App {
                             "Steam client not running — Fusion login will fail; start Steam first",
                         );
                     }
-                } else {
-                    cmd.env("SteamAppId", steam_app_id_for(&g.name, &g.app_id));
                 }
                 // Steam starts SteamVR itself before a VR game; outside Steam
                 // nobody does, and Proton's bridge only connects to a live
@@ -5523,7 +5495,7 @@ impl App {
                 g.proton.clone()
             };
             #[cfg(not(target_os = "windows"))]
-            let steam_app_id = steam_app_id_for(&g.name, &g.app_id);
+            let steam_app_id = quirks::steam_app_id_for(&g.name, &g.app_id, g.fusion_quirk);
             let (inner_bin, inner) = if !g.proton.is_empty() {
                 (
                     PathBuf::from(g.proton.clone()),
@@ -6000,7 +5972,9 @@ impl App {
                         }
                     }
                     #[cfg(not(target_os = "windows"))]
-                    if !g.install_dir.is_empty() {
+                    if g.name.to_ascii_lowercase().contains("bonelab") && !g.install_dir.is_empty() {
+                        ui.separator();
+                        self.section_header(ui, &tr(&self.config, "menu_section_quirks"));
                         // Fusion networking is a per-game opt-in quirk: it
                         // initialises Steamworks under SteamVR's app id.
                         let on = self.store.apps[idx].fusion_quirk;
