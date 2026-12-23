@@ -8,7 +8,7 @@ the launcher replaces with its own translator. Those are the tricky ones.
 
 | Title | Notes |
 |---|---|
-| **Bonelab** (Unity OpenXR) | Works, requires HandsStuck mod, only the Steam version got the patch, Fusion broken, use FusionHelper or a different networking layer |
+| **Bonelab** (Unity OpenXR) | Works, requires HandsStuck mod, only the Steam version got the patch. Fusion (Steamworks networking) initialises under SteamVR's app id (250820), not the game's own id — enable the per-game "Fusion networking" quirk in the game menu and start Steam before launching for multiplayer |
 
 ## Experimental
 

@@ -40,7 +40,7 @@ No Claude or ChatGPT here.
 
 | Game    | Status |
 | :--------: | ------- |
-| BONELAB  | ✅ Achievements from the store work. Leaderboards not implemented, Fusion broken |
+| BONELAB  | ✅ Achievements from the store work. Leaderboards not implemented. Fusion (Steamworks) initialises under SteamVR's app id (250820); enable the per-game "Fusion networking" quirk in the game menu and start Steam before launching |
 | BONEWORKS | ⚠️ Launches with a VR session on Windows via the vendored ReviveXR layer; Linux test pending. The headset view now appears on SteamVR, but hand tracking and long-session stability are unverified. |
 | [See More](docs/game-compatibility.md) |
 

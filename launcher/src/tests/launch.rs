@@ -128,10 +128,15 @@ fn toggles_touch_only_their_own_entry() {
 fn protonfixes_always_gets_a_numeric_game_id() {
     // GE-Proton's protonfixes calls exit() when no id is found, which would
     // abort the game launch outright.
+    // GE-Proton's protonfixes calls exit() when no id is found, which would
+    // abort the game launch outright. Fusion does NOT use this id: it
+    // initialises Steamworks under SteamVR's app id 250820, handled by the
+    // per-game fusion_quirk in launch().
     assert_eq!(
         steam_app_id_for("Bonelab", "5088709007839657"),
         "5088709007839657"
     );
+    assert_eq!(steam_app_id_for("Boneworks", "1234567890"), "1234567890");
     let synth = steam_app_id_for("stress-level-zero-inc-boneworks", "");
     assert_eq!(
         synth.len(),
@@ -140,6 +145,29 @@ fn protonfixes_always_gets_a_numeric_game_id() {
     );
     assert!(synth.chars().all(|c| c.is_ascii_digit()));
     assert_ne!(synth, steam_app_id_for("Bonelab rip copy", ""));
+}
+
+#[cfg(not(target_os = "windows"))]
+#[test]
+fn fusion_quirk_uses_steamvr_app_id() {
+    // Fusion's SteamVR networking layer initialises Steamworks under
+    // SteamVR's app id 250820, not the game's own id.
+    assert_eq!(FUSION_STEAM_APP_ID, "250820");
+}
+
+#[cfg(not(target_os = "windows"))]
+#[test]
+fn steam_client_cmdline_matches_the_client_binary_only() {
+    assert!(steam_client_cmdline(b"/home/u/.local/share/Steam/steam\0"));
+    assert!(steam_client_cmdline(b"steam\0"));
+    assert!(steam_client_cmdline(
+        b"C:\\Program Files (x86)\\Steam\\steam.exe\0"
+    ));
+    assert!(!steam_client_cmdline(b"/usr/bin/steamvr\0"));
+    assert!(!steam_client_cmdline(
+        b"/home/u/.local/share/Steam/steamapps/common/SteamVR/bin/linux64/vrserver\0"
+    ));
+    assert!(!steam_client_cmdline(b""));
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -193,6 +221,7 @@ fn update_check_says_available_or_none() {
         }],
         proton: String::new(),
         steam_added: false,
+        fusion_quirk: false,
         launch_args: Vec::new(),
         launch_env: Vec::new(),
     };
@@ -308,6 +337,7 @@ fn import_matches_a_folder_by_oculus_manifest_app_id() {
         branches: Vec::new(),
         proton: String::new(),
         steam_added: false,
+        fusion_quirk: false,
     });
     app.import_folder(root.join("copy"));
     assert_eq!(app.store.apps.len(), 1, "match must add no second entry");
@@ -352,6 +382,7 @@ fn launch_env_stamps_entitlement_basis() {
         branches: Vec::new(),
         proton: String::new(),
         steam_added: false,
+        fusion_quirk: false,
         launch_args: Vec::new(),
         launch_env: vec!["TESTKEY=testval".into()],
     };

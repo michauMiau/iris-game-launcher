@@ -278,6 +278,11 @@ struct GameEntry {
     /// library" — but it lets the menu show the entry was handed off.
     #[serde(default)]
     pub steam_added: bool,
+    /// Per-game quirk: Fusion (Steamworks networking) initialises under
+    /// SteamVR's app id 250820, not the game's own id. Opt-in per game,
+    /// off by default; only meaningful for games with Fusion installed.
+    #[serde(default)]
+    pub fusion_quirk: bool,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -723,6 +728,10 @@ fn wine_vr_registry_gate(prefix: &std::path::Path, proton_script: &std::path::Pa
 #[cfg(not(target_os = "windows"))]
 #[cfg_attr(target_os = "windows", allow(dead_code))]
 fn steam_app_id_for(name: &str, app_id: &str) -> String {
+    // The store id when numeric, otherwise a synthetic id outside the real
+    // Steam app id space so no other game's fixes can match. Fusion does
+    // NOT use this: it initialises Steamworks under SteamVR's app id
+    // (250820), handled by the per-game fusion_quirk in launch().
     let digits: String = app_id.chars().filter(|c| c.is_ascii_digit()).collect();
     if !digits.is_empty() {
         return digits;
@@ -733,6 +742,42 @@ fn steam_app_id_for(name: &str, app_id: &str) -> String {
         h = h.wrapping_mul(0x100000001b3);
     }
     (h % 9_000_000_000 + 1_000_000_000).to_string()
+}
+
+/// Fusion's SteamVR networking layer initialises Steamworks under SteamVR's
+/// app id (250820), not the game's own id (LabFusion SteamVRNetworkLayer).
+/// Only games with the fusion_quirk opt-in get this; off by default.
+#[cfg(not(target_os = "windows"))]
+const FUSION_STEAM_APP_ID: &str = "250820";
+
+/// True when a /proc cmdline belongs to the Steam client binary. Pure so
+/// the detection is testable without a live Steam process.
+#[cfg(not(target_os = "windows"))]
+fn steam_client_cmdline(cmdline: &[u8]) -> bool {
+    let first = cmdline.split(|b| *b == 0).next().unwrap_or(&[]);
+    let exe = first
+        .split(|b| *b == b'/' || *b == b'\\')
+        .next_back()
+        .unwrap_or(first);
+    exe == b"steam" || exe == b"steam.exe"
+}
+
+/// Whether the Steam client is running. Steamworks (Fusion) talks through
+/// the client, so launches log this once: starting the client is left to
+/// the user, it is a visible side effect the launcher should not spring.
+#[cfg(not(target_os = "windows"))]
+fn steam_client_running() -> bool {
+    let Ok(proc) = std::fs::read_dir("/proc") else {
+        return false;
+    };
+    for entry in proc.flatten() {
+        if let Ok(cmdline) = std::fs::read(entry.path().join("cmdline")) {
+            if steam_client_cmdline(&cmdline) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// SteamVR ships its OpenXR runtime manifest next to the install root
@@ -4234,6 +4279,7 @@ impl App {
                             branches: Vec::new(),
                             proton: String::new(),
                             steam_added: false,
+                            fusion_quirk: false,
                             launch_args: Vec::new(),
                             launch_env: Vec::new(),
                         });
@@ -4487,6 +4533,7 @@ impl App {
             branches: Vec::new(),
             proton: String::new(),
             steam_added: false,
+            fusion_quirk: false,
         };
         self.store.apps.push(entry.clone());
         self.save_store();
@@ -4632,6 +4679,7 @@ impl App {
                         branches: Vec::new(),
                         proton: String::new(),
                         steam_added: false,
+                        fusion_quirk: false,
                         launch_args: Vec::new(),
                         launch_env: Vec::new(),
                     });
@@ -4782,7 +4830,21 @@ impl App {
             prefix_env(&mut cmd, &prefix);
             #[cfg(not(target_os = "windows"))]
             if use_proton {
-                cmd.env("SteamAppId", steam_app_id_for(&g.name, &g.app_id));
+                if g.fusion_quirk {
+                    // Fusion initialises Steamworks under SteamVR's app id
+                    // (250820), not the game's own id. Opt-in per game only.
+                    cmd.env("SteamAppId", FUSION_STEAM_APP_ID);
+                    auth::log_line(
+                        "fusion_quirk on: SteamAppId 250820 (SteamVR) — Fusion needs the Steam client running",
+                    );
+                    if !steam_client_running() {
+                        auth::log_line(
+                            "Steam client not running — Fusion login will fail; start Steam first",
+                        );
+                    }
+                } else {
+                    cmd.env("SteamAppId", steam_app_id_for(&g.name, &g.app_id));
+                }
                 // Steam starts SteamVR itself before a VR game; outside Steam
                 // nobody does, and Proton's bridge only connects to a live
                 // vrserver (Valve issue #962). The launcher takes over both
@@ -5798,7 +5860,7 @@ impl App {
                         let pressed = if !installed {
                             ui.button(tr(&self.config, "install")).clicked()
                         } else if newer {
-                            ui.button("Update").clicked()
+                            ui.button(tr(&self.config, "update")).clicked()
                         } else {
                             false
                         };
@@ -5934,6 +5996,22 @@ impl App {
                     {
                         if ui.button(tr(&self.config, "proton")).clicked() {
                             self.game_proton_popup = Some(idx);
+                            ui.close();
+                        }
+                    }
+                    #[cfg(not(target_os = "windows"))]
+                    if !g.install_dir.is_empty() {
+                        // Fusion networking is a per-game opt-in quirk: it
+                        // initialises Steamworks under SteamVR's app id.
+                        let on = self.store.apps[idx].fusion_quirk;
+                        let label = if on {
+                            format!("✓ {}", tr(&self.config, "fusion_quirk"))
+                        } else {
+                            tr(&self.config, "fusion_quirk")
+                        };
+                        if ui.button(label).clicked() {
+                            self.store.apps[idx].fusion_quirk = !on;
+                            self.save_store();
                             ui.close();
                         }
                     }
@@ -6155,7 +6233,10 @@ impl App {
                         if let Some(desc) = self.update_available() {
                             ui.colored_label(
                                 egui::Color32::from_rgb(240, 200, 120),
-                                format!("Update available: {desc}"),
+                                i18n::fill(
+                                    &tr(&self.config, "update_available"),
+                                    &[("desc", &desc)],
+                                ),
                             );
                         }
                     });
@@ -6251,9 +6332,17 @@ impl App {
                                     } else {
                                         egui::Color32::from_gray(150)
                                     };
-                                    ui.add(egui::Label::new(
-                                        egui::RichText::new(text).color(label_color),
-                                    ))
+                                    // Long titles must wrap inside the row, not
+                                    // overflow the column: take the width left
+                                    // after the icon and wrap the label.
+                                    let remaining = (ui.available_width() - 14.0 - 8.0).max(0.0);
+                                    ui.add_sized(
+                                        [remaining, 0.0],
+                                        egui::Label::new(
+                                            egui::RichText::new(text).color(label_color),
+                                        )
+                                        .wrap(),
+                                    )
                                     .on_hover_text(if a.unlocked {
                                         tr(&self.config, "achievements_unlocked")
                                     } else {
@@ -7025,11 +7114,11 @@ impl eframe::App for App {
                 } else {
                     ui.horizontal(|ui| {
                         let signed_in = !self.session.token.is_empty();
-                        if ui.button("Rescan folders").clicked() {
+                        if ui.button(tr(&self.config, "rescan_folders")).clicked() {
                             self.rescan_dirs();
                         }
                         ui.add_enabled_ui(signed_in, |ui| {
-                            if ui.button("⟳ refresh library").clicked() {
+                            if ui.button(tr(&self.config, "refresh_library")).clicked() {
                                 self.fetch_owned();
                             }
                         });
@@ -7037,9 +7126,9 @@ impl eframe::App for App {
                             // Truthful: a library already on screen is not
                             // "loading" — a refresh in flight is a refresh.
                             if self.store.apps.is_empty() {
-                                ui.label("loading library…");
+                                ui.label(tr(&self.config, "loading_library"));
                             } else {
-                                ui.label("refreshing…");
+                                ui.label(tr(&self.config, "refreshing_library"));
                             }
                         }
                     });
@@ -7052,7 +7141,7 @@ impl eframe::App for App {
                     });
                     let covers = self.data_root().join("covers");
                     if self.store.apps.is_empty() {
-                        ui.label("library empty — press ⟳ refresh library after signing in, or Rescan folders for local installs");
+                        ui.label(tr(&self.config, "library_empty"));
                     }
                     // Responsive vertical cards: column count follows the
                     // panel width, cards fill it, no cropped dead space.
