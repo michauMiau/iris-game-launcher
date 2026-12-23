@@ -1,8 +1,12 @@
-# Internal fork: ReviveNext translation layer only
+# ReviveNext as an external module
 
-Vendored from https://github.com/Konstruukt-Labs/ReviveNext (MIT, `LICENSE`
-copied from the vendored `revive/` subtree) as of commit `master` fetched
-2026-10-26. The fork keeps ONLY the translation layer, no GUI app:
+`revive/` is a git submodule of https://github.com/Konstruukt-Labs/ReviveNext
+(pinned at `ff35d4af`, 2026-12-19) — not vendored, so upstream commits are
+picked up with `git submodule update --init --recursive` instead of being
+published twice here. The fork previously kept ONLY the translation layer
+(`Revive/`, `ReviveXR/`, `ReviveInjector/`); the submodule now carries the
+full upstream tree, including the GUI app under `src/`, `installer/` and
+`Art/` — those are not built by Iris, only `Revive.sln` targets are.
 
 - `revive/Revive` - `LibRevive64.dll`, the LibOVR/Oculus API replacement that
   translates Oculus calls into OpenVR (SteamVR).

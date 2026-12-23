@@ -1,0 +1,3 @@
+[submodule "revive-layer/revive"]
+	path = revive-layer/revive
+	url = https://github.com/Konstruukt-Labs/ReviveNext
