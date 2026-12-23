@@ -3079,8 +3079,19 @@ impl App {
                     self.save_session();
                 }
                 None => {
-                    self.status = "the login link is missing its login token and login code".into();
-                    return;
+                    // One field, two inputs: a URL without params is an
+                    // error, a bare token (no scheme, no whitespace) is the
+                    // DevTools fallback.
+                    if !self.callback_url.contains("://") && !self.callback_url.contains(' ') {
+                        self.session.native_sso_manual = self.callback_url.clone();
+                        self.callback_url.clear();
+                        self.status = "using the pasted login token".into();
+                        self.save_session();
+                    } else {
+                        self.status =
+                            "the login link is missing its login token and login code".into();
+                        return;
+                    }
                 }
             }
         }

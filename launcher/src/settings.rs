@@ -122,14 +122,6 @@ impl App {
                     Err(e) => e,
                 };
             }
-            if ui.button(tr(&self.config, "open_log_file")).clicked() {
-                if let Some(p) = auth::log_path() {
-                    self.status = match open_folder(Path::new(&p)) {
-                        Ok(()) => format!("opened log folder: {p}"),
-                        Err(e) => e,
-                    };
-                }
-            }
         });
         #[cfg(not(target_os = "windows"))]
         egui::Frame::group(ui.style()).show(ui, |ui| {
@@ -186,13 +178,16 @@ impl App {
                         }
                     }
                 });
-            ui.label(format!(
-                "launcher runtime: {}",
-                if self.config.proton_selected.is_empty() {
-                    "wine"
-                } else {
-                    "proton"
-                }
+            ui.label(i18n::fill(
+                &tr(&self.config, "proton_runtime_label"),
+                &[(
+                    "runtime",
+                    if self.config.proton_selected.is_empty() {
+                        "wine"
+                    } else {
+                        "proton"
+                    },
+                )],
             ));
             if ui.button(tr(&self.config, "proton_pick_folder")).clicked() {
                 let start = if !self.config.proton_dirs.is_empty() {
@@ -222,38 +217,8 @@ impl App {
         egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.set_min_width(sect_w);
             ui.set_max_width(sect_w);
-            ui.label(tr(&self.config, "settings_data"));
-            ui.label(i18n::fill(
-                &tr(&self.config, "data_root"),
-                &[(
-                    "root",
-                    &self
-                        .store_path
-                        .parent()
-                        .unwrap_or(Path::new("."))
-                        .display()
-                        .to_string(),
-                )],
-            ));
-            if ui.button(tr(&self.config, "save_config")).clicked() {
-                match serde_json::to_string_pretty(&self.config) {
-                    Ok(s) => {
-                        // "config saved" must mean the bytes landed;
-                        // .ok() hid write failures behind a green lie.
-                        match std::fs::write(&self.config_path, s) {
-                            Ok(()) => self.status = "config saved".into(),
-                            Err(e) => self.status = format!("could not save config: {e}"),
-                        }
-                    }
-                    Err(e) => self.status = format!("config error: {e}"),
-                }
-            }
-        });
-        egui::Frame::group(ui.style()).show(ui, |ui| {
-            ui.set_min_width(sect_w);
-            ui.set_max_width(sect_w);
             ui.label(tr(&self.config, "login_header"));
-            ui.label(tr(&self.config, "login_step_1"));
+            ui.label(tr(&self.config, "login_handler"));
             ui.horizontal(|ui| {
                 #[cfg(target_os = "linux")]
                 {
@@ -265,14 +230,18 @@ impl App {
                     };
                     if owner != "launcher" && ui.button(label).clicked() {
                         match auth::install_oculus_handler(&self.config.lang) {
-                            Ok(p) => self.status = i18n::fill(
-                                tr(&self.config, "login_link_handler").as_str(),
-                                &[("status", &p)],
-                            ),
-                            Err(e) => self.status = i18n::fill(
-                                tr(&self.config, "handler_install_failed").as_str(),
-                                &[("msg", &e)],
-                            ),
+                            Ok(p) => {
+                                self.status = i18n::fill(
+                                    tr(&self.config, "login_link_handler").as_str(),
+                                    &[("status", &p)],
+                                )
+                            }
+                            Err(e) => {
+                                self.status = i18n::fill(
+                                    tr(&self.config, "handler_install_failed").as_str(),
+                                    &[("msg", &e)],
+                                )
+                            }
                         }
                     }
                 }
@@ -291,14 +260,18 @@ impl App {
                             auth::install_oculus_handler(&self.config.lang)
                         };
                         match res {
-                            Ok(p) => self.status = i18n::fill(
-                                tr(&self.config, "login_link_handler").as_str(),
-                                &[("status", &p)],
-                            ),
-                            Err(e) => self.status = i18n::fill(
-                                tr(&self.config, "handler_change_failed").as_str(),
-                                &[("msg", &e)],
-                            ),
+                            Ok(p) => {
+                                self.status = i18n::fill(
+                                    tr(&self.config, "login_link_handler").as_str(),
+                                    &[("status", &p)],
+                                )
+                            }
+                            Err(e) => {
+                                self.status = i18n::fill(
+                                    tr(&self.config, "handler_change_failed").as_str(),
+                                    &[("msg", &e)],
+                                )
+                            }
                         }
                     }
                 }
@@ -316,7 +289,7 @@ impl App {
                         .weak(),
                 );
             }
-            ui.label(tr(&self.config, "login_step_2"));
+            ui.label(tr(&self.config, "login_signin"));
             ui.horizontal(|ui| {
                 if ui.button(tr(&self.config, "login_btn")).clicked() {
                     self.login_in_browser();
@@ -331,51 +304,41 @@ impl App {
                         self.start_probe();
                     }
                 }
-            });
-            ui.label(tr(&self.config, "login_step_3"));
-            ui.add(
-                egui::TextEdit::singleline(&mut self.callback_url)
-                    .hint_text(tr(&self.config, "login_link_hint"))
-                    .desired_width(320.0),
-            );
-            let resp = ui.add(
-                egui::TextEdit::singleline(&mut self.session.native_sso_manual)
-                    .hint_text("paste a login token here only if Apply says it did not match")
-                    .desired_width(320.0),
-            );
-            if resp.changed() {
-                // Handler processes read this field from
-                // session.json, so an unsaved paste could never
-                // rescue a hash mismatch.
-                self.save_session();
-            }
-            ui.horizontal(|ui| {
-                if ui.button(tr(&self.config, "apply_btn")).clicked() {
-                    self.redeem_callback();
-                }
                 if ui.button(tr(&self.config, "logout")).clicked() {
                     self.logout_ask = true;
                 }
             });
-            ui.label(format!(
-                "token: {}  browser login params: {}",
-                if self.session.token.is_empty() { "none" } else { "present" },
-                if self.session.frl_request.is_empty() {
-                    "none"
-                } else if self.session.callback_attempted {
-                    "stored, last attempt failed"
-                } else {
-                    "stored, not applied"
+            if let Some(id) = self.verified_account {
+                ui.horizontal(|ui| {
+                    ui.label(account_id_label(id, self.account_id_revealed));
+                    if ui
+                        .button(if self.account_id_revealed {
+                            "hide"
+                        } else {
+                            "reveal"
+                        })
+                        .clicked()
+                    {
+                        self.account_id_revealed = !self.account_id_revealed;
+                    }
+                });
+            }
+            ui.label(tr(&self.config, "login_manual"));
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.callback_url)
+                        .hint_text(tr(&self.config, "login_paste_hint"))
+                        .desired_width(ui.available_width() - 110.0),
+                );
+                if ui.button(tr(&self.config, "apply_btn")).clicked() {
+                    self.redeem_callback();
                 }
-            ));
-            ui.label(i18n::fill(&tr(&self.config, "token_kind"), &[("kind", token_kind(&self.session.token))]));
-            // Persist on change like the store-id field: closing the
-            // app without saving used to discard the paste. The token
-            // is masked by default; reveal shows what got pasted.
+            });
+            // The stored token itself: masked by default, reveal shows
+            // what got pasted. Persisted on change like the store-id field.
             ui.horizontal(|ui| {
                 let mut edit =
-                    egui::TextEdit::singleline(&mut self.session.token)
-                        .desired_width(300.0);
+                    egui::TextEdit::singleline(&mut self.session.token).desired_width(300.0);
                 if !self.token_revealed {
                     edit = edit.password(true);
                 }
@@ -383,39 +346,138 @@ impl App {
                     self.save_session();
                 }
                 if ui
-                    .button(if self.token_revealed { "hide" } else { "reveal" })
+                    .button(if self.token_revealed {
+                        "hide"
+                    } else {
+                        "reveal"
+                    })
                     .clicked()
                 {
                     self.token_revealed = !self.token_revealed;
                 }
             });
-            ui.label("3. Refresh on the main screen fills the list from your account. Open a game, then press Install.");
+            ui.label(i18n::fill(
+                &tr(&self.config, "token_kind"),
+                &[("kind", token_kind(&self.session.token))],
+            ));
+        });
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.set_min_width(sect_w);
+            ui.set_max_width(sect_w);
+            ui.label(tr(&self.config, "debug_section"));
+            ui.label(i18n::fill(
+                &tr(&self.config, "debug_version"),
+                &[("version", env!("CARGO_PKG_VERSION"))],
+            ));
+            ui.label(i18n::fill(
+                &tr(&self.config, "data_root"),
+                &[(
+                    "root",
+                    &self
+                        .store_path
+                        .parent()
+                        .unwrap_or(Path::new("."))
+                        .display()
+                        .to_string(),
+                )],
+            ));
+            ui.label(i18n::fill(
+                &tr(&self.config, "debug_config_path"),
+                &[("path", &self.config_path.display().to_string())],
+            ));
+            ui.label(i18n::fill(
+                &tr(&self.config, "debug_session_path"),
+                &[("path", &self.session_path.display().to_string())],
+            ));
+            ui.label(i18n::fill(
+                &tr(&self.config, "debug_store_path"),
+                &[("path", &self.store_path.display().to_string())],
+            ));
+            ui.label(i18n::fill(
+                &tr(&self.config, "debug_session_state"),
+                &[
+                    (
+                        "token",
+                        if self.session.token.is_empty() {
+                            "no"
+                        } else {
+                            "yes"
+                        },
+                    ),
+                    (
+                        "frl",
+                        if self.session.frl_request.is_empty() {
+                            "no"
+                        } else {
+                            "yes"
+                        },
+                    ),
+                    (
+                        "attempted",
+                        if self.session.callback_attempted {
+                            "yes"
+                        } else {
+                            "no"
+                        },
+                    ),
+                ],
+            ));
             ui.horizontal(|ui| {
-                let name = self
-                    .store
-                    .apps
-                    .get(self.selected)
-                    .map(|g| g.name.clone())
-                    .unwrap_or_else(|| "nothing selected".into());
-                ui.label(format!("Store id of selected ({name}):"));
-                if let Some(g) = self.store.apps.get_mut(self.selected) {
-                    // Persist the edit right away: closing Settings without
-                    // another action used to drop the typed id silently.
-                    if ui.text_edit_singleline(&mut g.meta_app_id).changed() {
-                        self.save_store();
+                if ui.button(tr(&self.config, "open_log_file")).clicked() {
+                    if let Some(p) = auth::log_path() {
+                        self.status = match open_folder(Path::new(&p)) {
+                            Ok(()) => format!("opened log file: {p}"),
+                            Err(e) => e,
+                        };
                     }
                 }
+                if ui.button(tr(&self.config, "debug_open_data")).clicked() {
+                    let dir = self
+                        .store_path
+                        .parent()
+                        .unwrap_or(Path::new("."))
+                        .to_path_buf();
+                    self.status = match open_folder(&dir) {
+                        Ok(()) => format!("opened {}", dir.display()),
+                        Err(e) => e,
+                    };
+                }
+                if ui.button(tr(&self.config, "debug_open_config")).clicked() {
+                    let dir = self
+                        .config_path
+                        .parent()
+                        .unwrap_or(Path::new("."))
+                        .to_path_buf();
+                    self.status = match open_folder(&dir) {
+                        Ok(()) => format!("opened {}", dir.display()),
+                        Err(e) => e,
+                    };
+                }
+                if ui.button(tr(&self.config, "debug_open_session")).clicked() {
+                    let dir = self
+                        .session_path
+                        .parent()
+                        .unwrap_or(Path::new("."))
+                        .to_path_buf();
+                    self.status = match open_folder(&dir) {
+                        Ok(()) => format!("opened {}", dir.display()),
+                        Err(e) => e,
+                    };
+                }
             });
-            if let Some(id) = self.verified_account {
-                ui.horizontal(|ui| {
-                    ui.label(account_id_label(id, self.account_id_revealed));
-                    if ui
-                        .button(if self.account_id_revealed { "hide" } else { "reveal" })
-                        .clicked()
-                    {
-                        self.account_id_revealed = !self.account_id_revealed;
-                    }
-                });
+            // Store-id override for the selected game only.
+            ui.label(tr(&self.config, "debug_selected_store_id"));
+            let name = self
+                .store
+                .apps
+                .get(self.selected)
+                .map(|g| g.name.clone())
+                .unwrap_or_else(|| "nothing selected".into());
+            ui.label(name);
+            if let Some(g) = self.store.apps.get_mut(self.selected) {
+                if ui.text_edit_singleline(&mut g.meta_app_id).changed() {
+                    self.save_store();
+                }
             }
         });
         #[cfg(target_os = "windows")]
