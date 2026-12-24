@@ -562,17 +562,17 @@ pub(crate) fn account_id_label(id: u64, revealed: bool) -> String {
 
 fn token_kind(tok: &str) -> &'static str {
     if tok.is_empty() {
-        "none"
+        "token_kind_none"
     } else if tok.contains('|') {
-        "app token - this is not your login token"
+        "token_kind_app"
     } else if tok.contains('%') {
-        "url-encoded token, paste the raw value"
+        "token_kind_encoded"
     } else if tok.starts_with("OC") {
-        "your login token (OC) - fetch should work"
+        "token_kind_login"
     } else if tok.starts_with("FRL") {
-        "app token - press Login in browser to get a real login token"
+        "token_kind_frl"
     } else {
-        "unknown format"
+        "token_kind_unknown"
     }
 }
 

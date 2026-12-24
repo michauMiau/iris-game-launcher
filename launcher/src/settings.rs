@@ -358,7 +358,7 @@ impl App {
             });
             ui.label(i18n::fill(
                 &tr(&self.config, "token_kind"),
-                &[("kind", token_kind(&self.session.token))],
+                &[("kind", tr(&self.config, token_kind(&self.session.token)))],
             ));
         });
         egui::Frame::group(ui.style()).show(ui, |ui| {
