@@ -19,7 +19,6 @@ mod fetcher;
 mod i18n;
 mod onboarding;
 mod proton;
-#[cfg(not(target_os = "windows"))]
 mod quirks;
 mod settings;
 mod steam_shortcuts;
@@ -294,6 +293,18 @@ struct GameEntry {
     /// off by default; only meaningful for games with Fusion installed.
     #[serde(default)]
     pub fusion_quirk: bool,
+    /// Per-game quirk: MelonLoader's version.dll proxy needs native-first
+    /// dll lookup (WINEDLLOVERRIDES=version=n,b). Recommended for BONELAB.
+    #[serde(default)]
+    pub melonloader_quirk: bool,
+    /// Per-game quirk: patch UnityPlayer.dll (WinVerifyTrust resolve-patch)
+    /// after checksum verification. Recommended for Boneworks.
+    #[serde(default)]
+    pub boneworks_patch: bool,
+    /// Force the UnityPlayer patch even when the checksum check fails
+    /// (e.g. the game was updated). Only meaningful with boneworks_patch.
+    #[serde(default)]
+    pub boneworks_patch_force: bool,
     #[serde(default)]
     pub xr_runtime: String,
 }
@@ -501,6 +512,8 @@ struct App {
     launch_slot: Slot<String>,
     /// Game whose per-game launch options popup is open.
     tweak_popup: Option<usize>,
+    /// Game whose quirks popup is open.
+    quirks_popup: Option<usize>,
     /// Popup text fields, kept between frames so typing survives.
     tweak_args: String,
     tweak_env: String,
@@ -1412,6 +1425,133 @@ fn ovrplugin_shim_step(game_dir: &Path) -> Option<PathBuf> {
     }
 }
 
+/// The WinVerifyTrust resolve-patch for UnityPlayer.dll: at file offset
+/// 0x4D22FE the validator's `jne` (0x75 0x54) becomes a `jmp` (0xeb
+/// 0x54), so the success path runs the GetProcAddress resolution of the
+/// 68 ovrp_* exports into the plugin interface. Without it the gate
+/// fails and the interface stays NULL. Verified by the patch-site bytes
+/// first; a mismatch is refused unless `force` (e.g. the game was
+/// updated). The original is kept as `UnityPlayer.dll.orig` beside it.
+fn patch_unityplayer_step(game_dir: &Path, force: bool) -> Option<PathBuf> {
+    const OFFSET: usize = 0x4D22FE;
+    fn find(root: &Path, depth: usize) -> Option<PathBuf> {
+        if depth == 0 {
+            return None;
+        }
+        for e in std::fs::read_dir(root).ok()?.flatten() {
+            let p = e.path();
+            if p.is_file()
+                && p.file_name()
+                    .map(|n| n.to_string_lossy().eq_ignore_ascii_case("UnityPlayer.dll"))
+                    .unwrap_or(false)
+            {
+                return Some(p);
+            }
+            if p.is_dir() {
+                if let Some(found) = find(&p, depth - 1) {
+                    return Some(found);
+                }
+            }
+        }
+        None
+    }
+    let target = find(game_dir, 4)?;
+    let mut bytes = std::fs::read(&target).ok()?;
+    if bytes.len() <= OFFSET + 1 {
+        auth::log_line(&format!(
+            "UnityPlayer.dll too small for the patch site: {}",
+            target.display()
+        ));
+        return None;
+    }
+    if bytes[OFFSET] == 0xeb && bytes[OFFSET + 1] == 0x54 {
+        auth::log_line(&format!(
+            "UnityPlayer.dll already patched: {}",
+            target.display()
+        ));
+        return Some(target);
+    }
+    if bytes[OFFSET] != 0x75 || bytes[OFFSET + 1] != 0x54 {
+        if !force {
+            auth::log_line(&format!(
+                "UnityPlayer.dll checksum check failed at the patch site (0x{:#x} 0x{:#x}); refusing to patch",
+                bytes[OFFSET], bytes[OFFSET + 1]
+            ));
+            return None;
+        }
+        auth::log_line(&format!(
+            "UnityPlayer.dll checksum check failed (0x{:#x} 0x{:#x}); patching anyway (force)",
+            bytes[OFFSET],
+            bytes[OFFSET + 1]
+        ));
+    }
+    let orig = target.with_file_name("UnityPlayer.dll.orig");
+    if !orig.is_file() {
+        std::fs::copy(&target, &orig).ok()?;
+    }
+    bytes[OFFSET] = 0xeb;
+    if std::fs::write(&target, &bytes).is_ok() {
+        auth::log_line(&format!(
+            "UnityPlayer.dll patched (original kept as UnityPlayer.dll.orig): {}",
+            target.display()
+        ));
+        Some(target)
+    } else {
+        auth::log_line(&format!(
+            "UnityPlayer.dll could not be written: {}",
+            target.display()
+        ));
+        None
+    }
+}
+
+/// Restore the unpatched UnityPlayer.dll from the `UnityPlayer.dll.orig`
+/// backup beside it. Returns true when a restore happened.
+fn restore_unityplayer(game_dir: &Path) -> bool {
+    let mut backup: Option<PathBuf> = None;
+    let mut stack = vec![game_dir.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for e in std::fs::read_dir(&dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .filter_map(|x| x.ok())
+        {
+            let p = e.path();
+            if p.is_file()
+                && p.file_name()
+                    .map(|n| {
+                        n.to_string_lossy()
+                            .eq_ignore_ascii_case("UnityPlayer.dll.orig")
+                    })
+                    .unwrap_or(false)
+            {
+                backup = Some(p);
+                break;
+            }
+            if p.is_dir() {
+                stack.push(p);
+            }
+        }
+        if backup.is_some() {
+            break;
+        }
+    }
+    let Some(orig) = backup else { return false };
+    let Some(target) = orig.parent().map(|p| p.join("UnityPlayer.dll")) else {
+        return false;
+    };
+    if std::fs::copy(&orig, &target).is_ok() {
+        auth::log_line(&format!(
+            "UnityPlayer.dll restored from backup: {}",
+            target.display()
+        ));
+        true
+    } else {
+        false
+    }
+}
+
 #[cfg(not(target_os = "windows"))]
 fn librevive_rt_step(game_dir: &Path, proton: Option<&std::path::Path>) -> Option<PathBuf> {
     if !game_dir.is_dir() {
@@ -1865,7 +2005,12 @@ fn apply_launch_tweak_env(cmd: &mut std::process::Command, g: &GameEntry) {
             "offline fallback, unverified import"
         }
     ));
-    for pair in &g.launch_env {
+    let mut env = g.launch_env.clone();
+    if g.melonloader_quirk {
+        // MelonLoader's version.dll proxy needs native-first dll lookup.
+        toggle_dll_override(&mut env, "version=n,b", true);
+    }
+    for pair in &env {
         if let Some((k, v)) = pair.split_once('=') {
             if !k.trim().is_empty() {
                 cmd.env(k.trim(), v);
@@ -2828,6 +2973,7 @@ impl App {
             dl_label: String::new(),
             launch_slot: std::sync::Arc::new(std::sync::Mutex::new(None)),
             tweak_popup: None,
+            quirks_popup: None,
             tweak_args: String::new(),
             tweak_env: String::new(),
             tweak_xr: String::new(),
@@ -4259,6 +4405,8 @@ impl App {
                             existing.entitled = existing.entitled || info.entitled;
                             continue;
                         }
+                        let (fusion, melon, boneworks) =
+                            quirks::recommended_flags(&info.display_name);
                         self.store.apps.push(GameEntry {
                             description: info.description.clone(),
                             app_id: info.id.clone(),
@@ -4276,7 +4424,10 @@ impl App {
                             branches: Vec::new(),
                             proton: String::new(),
                             steam_added: false,
-                            fusion_quirk: false,
+                            fusion_quirk: fusion,
+                            melonloader_quirk: melon,
+                            boneworks_patch: boneworks,
+                            boneworks_patch_force: false,
                             xr_runtime: String::new(),
                             launch_args: Vec::new(),
                             launch_env: Vec::new(),
@@ -4509,6 +4660,7 @@ impl App {
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_else(|| "imported game".into())
             });
+        let (fusion, melon, boneworks) = quirks::recommended_flags(&name);
         let entry = GameEntry {
             description: String::new(),
             app_id: format!("local-{}", folder_name(&name)),
@@ -4531,7 +4683,10 @@ impl App {
             branches: Vec::new(),
             proton: String::new(),
             steam_added: false,
-            fusion_quirk: false,
+            fusion_quirk: fusion,
+            melonloader_quirk: melon,
+            boneworks_patch: boneworks,
+            boneworks_patch_force: false,
             xr_runtime: String::new(),
         };
         self.store.apps.push(entry.clone());
@@ -4661,6 +4816,7 @@ impl App {
                     if owned {
                         continue;
                     }
+                    let (fusion, melon, boneworks) = quirks::recommended_flags(&name);
                     found.push(GameEntry {
                         description: String::new(),
                         app_id: name.clone(),
@@ -4678,7 +4834,10 @@ impl App {
                         branches: Vec::new(),
                         proton: String::new(),
                         steam_added: false,
-                        fusion_quirk: false,
+                        fusion_quirk: fusion,
+                        melonloader_quirk: melon,
+                        boneworks_patch: boneworks,
+                        boneworks_patch_force: false,
                         xr_runtime: String::new(),
                         launch_args: Vec::new(),
                         launch_env: Vec::new(),
@@ -4971,6 +5130,11 @@ impl App {
             if let Some(shim) = platform_shim_step(game_dir) {
                 auth::log_line(&format!("platform shim placed: {}", shim.display()));
             }
+            if g.boneworks_patch {
+                if let Some(p) = patch_unityplayer_step(game_dir, g.boneworks_patch_force) {
+                    auth::log_line(&format!("UnityPlayer patched: {}", p.display()));
+                }
+            }
             // The translation layer must be checked on EVERY launch, not only
             // when the platform shim is freshly placed: a game whose shim was
             // placed by an earlier version would otherwise never get the
@@ -5206,6 +5370,11 @@ impl App {
             if let Some(shim) = platform_shim_step(game_dir) {
                 auth::log_line(&format!("platform shim placed: {}", shim.display()));
             }
+            if g.boneworks_patch {
+                if let Some(p) = patch_unityplayer_step(game_dir, g.boneworks_patch_force) {
+                    auth::log_line(&format!("UnityPlayer patched: {}", p.display()));
+                }
+            }
             if let Some(p) = ovrplugin_shim_step(game_dir) {
                 auth::log_line(&format!("plugin shim placed: {}", p.display()));
             }
@@ -5286,21 +5455,23 @@ impl App {
 
     /// Toggle one preset inside this game's stored launch options without
     /// rewriting the other entries, and persist the result right away.
-    fn apply_preset(&mut self, idx: usize, preset: Preset, item: &str, on: bool) {
+    /// window has no text fields to stage through).
+    fn apply_quirk_preset(&mut self, idx: usize, preset: Preset, item: &str, on: bool) {
+        let Some(e) = self.store.apps.get_mut(idx) else {
+            return;
+        };
         match preset {
             Preset::Dll(_) => {
-                let mut env = env_lines(&self.tweak_env);
-                if !toggle_dll_override(&mut env, item, on) {
-                    return;
+                let mut env = e.launch_env.clone();
+                if toggle_dll_override(&mut env, item, on) {
+                    e.launch_env = env;
                 }
-                self.tweak_env = env.join("\n");
             }
             Preset::Arg(_) => {
-                let mut args = env_lines(&self.tweak_args);
-                if !toggle_arg(&mut args, item, on) {
-                    return;
+                let mut args = e.launch_args.clone();
+                if toggle_arg(&mut args, item, on) {
+                    e.launch_args = args;
                 }
-                self.tweak_args = args.join("\n");
             }
             #[cfg(not(target_os = "windows"))]
             Preset::SteamVr => {
@@ -5310,63 +5481,35 @@ impl App {
                         "SteamVR install not found — install SteamVR for Linux first".into();
                     return;
                 };
-                let mut env = env_lines(&self.tweak_env);
-                if !toggle_env_entry(&mut env, "PROTON_VR_RUNTIME", &root.to_string_lossy(), on) {
-                    return;
+                let mut env = e.launch_env.clone();
+                if toggle_env_entry(&mut env, "PROTON_VR_RUNTIME", &root.to_string_lossy(), on) {
+                    e.launch_env = env;
                 }
-                self.tweak_env = env.join("\n");
             }
             Preset::Env(key) => {
-                if key == "IRIS_OVR_FAKE_INIT" || key == "IRIS_OVR_DISABLE_RUNTIME" {
-                    let mut env = env_lines(&self.tweak_env);
-                    if !toggle_env_entry(&mut env, key, "1", on) {
-                        return;
-                    }
-                    self.tweak_env = env.join("\n");
-                    return;
+                let value = if key == "OVR_SHIM_LOG" {
+                    format!(
+                        "{}/iris-shim-trace.log",
+                        e.install_dir.trim_end_matches('/')
+                    )
+                } else {
+                    "1".to_string()
+                };
+                let mut env = e.launch_env.clone();
+                if toggle_env_entry(&mut env, key, &value, on) {
+                    e.launch_env = env;
                 }
                 if key == "OVR_SHIM_LOG" {
-                    let dir = self.store.apps.get(idx).and_then(|g| {
-                        if g.install_dir.is_empty() {
-                            None
-                        } else {
-                            Some(g.install_dir.clone())
-                        }
-                    });
-                    let Some(dir) = dir else {
-                        self.status = "game folder not known — install the game first".into();
-                        return;
-                    };
-                    let value = format!("{}/iris-shim-trace.log", dir.trim_end_matches('/'));
-                    let mut env = env_lines(&self.tweak_env);
-                    if !toggle_env_entry(&mut env, key, &value, on) {
-                        return;
-                    }
-                    // Same switch also gives the OVR plugin shim its own trace
-                    // directory (its distinct iris-ovrplugin-trace.log lives
-                    // there). The user can override IRIS_OVR_TRACE_DIR in the
-                    // launch tweaks afterward.
-                    toggle_env_entry(&mut env, "IRIS_OVR_TRACE_DIR", &dir, on);
-                    self.tweak_env = env.join("\n");
-                    return;
+                    toggle_env_entry(&mut e.launch_env, "IRIS_OVR_TRACE_DIR", &e.install_dir, on);
                 }
-                let mut env = env_lines(&self.tweak_env);
-                if !toggle_env_entry(&mut env, key, "1", on) {
-                    return;
-                }
-                self.tweak_env = env.join("\n");
             }
         }
-        if let Some(e) = self.store.apps.get_mut(idx) {
-            e.launch_env = env_lines(&self.tweak_env);
-            e.launch_args = env_lines(&self.tweak_args);
-            self.save_store();
-        }
+        self.save_store();
         auth::log_line(&format!(
-            "launch option {}: {item}",
-            if on { "on" } else { "off" }
+            "quirk preset {}: {}",
+            if on { "on" } else { "off" },
+            item
         ));
-        self.status = format!("{} {item}", if on { "enabled" } else { "removed" });
     }
 
     /// Close the running game and everything Wine/Proton started under it.
@@ -6047,23 +6190,9 @@ impl App {
                             ui.close();
                         }
                     }
-                    #[cfg(not(target_os = "windows"))]
-                    if g.name.to_ascii_lowercase().contains("bonelab") && !g.install_dir.is_empty() {
-                        ui.separator();
-                        self.section_header(ui, &tr(&self.config, "menu_section_quirks"));
-                        // Fusion networking is a per-game opt-in quirk: it
-                        // initialises Steamworks under SteamVR's app id.
-                        let on = self.store.apps[idx].fusion_quirk;
-                        let label = if on {
-                            format!("✓ {}", tr(&self.config, "fusion_quirk"))
-                        } else {
-                            tr(&self.config, "fusion_quirk")
-                        };
-                        if ui.button(label).clicked() {
-                            self.store.apps[idx].fusion_quirk = !on;
-                            self.save_store();
-                            ui.close();
-                        }
+                    if !g.install_dir.is_empty() && ui.button(tr(&self.config, "quirks_menu")).clicked() {
+                        self.quirks_popup = Some(idx);
+                        ui.close();
                     }
                     ui.separator();
                     // These can drop real game data. No "danger zone" label:
@@ -6990,77 +7119,6 @@ impl eframe::App for App {
                     tr(&self.config, "launch_env"),
                 );
                 ui.text_edit_multiline(&mut self.tweak_env);
-                // Each preset is a radio that adds or removes ONLY its
-                // own entry. The old buttons rewrote the whole field, so
-                // pressing one silently dropped the others.
-                ui.label(tr(&self.config, "presets_label"));
-                #[cfg_attr(target_os = "windows", allow(unused_mut))]
-                let mut presets = vec![
-                    // NVIDIA's winewayland driver is the known failure;
-                    // forcing the X11 driver through XWayland is the fix
-                    // when no X11 session is available.
-                    ("XWayland driver", Preset::Dll("winewayland=d")),
-                    ("Native dxgi", Preset::Dll("dxgi=n")),
-                    // MelonLoader's version.dll proxy needs native-first
-                    // lookup under Wine.
-                    ("MelonLoader", Preset::Dll("version=n,b")),
-                    ("Unity DX11", Preset::Arg("-force-gfx-directx11")),
-                    ("Unity GL core", Preset::Arg("-force-glcore")),
-                    // Writes every shim call into iris-shim-trace.log
-                    // next to the exe. Off by default: Bonelab polls the
-                    // message queue thousands of times per session.
-                    ("Shim trace log", Preset::Env("OVR_SHIM_LOG")),
-                    // Controlled plugin experiment: reports initialized
-                    // without a session so Unity stops polling and reveals
-                    // its follow-up plugin calls in the trace.
-                    ("Fake plugin init", Preset::Env("IRIS_OVR_FAKE_INIT")),
-                    (
-                        "Disable VR runtime bring-up (Oculus plugin)",
-                        Preset::Env("IRIS_OVR_DISABLE_RUNTIME"),
-                    ),
-                ];
-                #[cfg(not(target_os = "windows"))]
-                // Proton's OpenVR/OpenXR bridge needs the native runtime
-                // root; vrserver must already be running when the game
-                // asks, otherwise the bridge falls back to flat mode.
-                presets.push(("SteamVR runtime", Preset::SteamVr));
-                for (label, preset) in presets {
-                    let (item, on, changed) = match preset {
-                        Preset::Dll(item) => {
-                            let env = env_lines(&self.tweak_env);
-                            let on = has_dll_override(&env, item);
-                            (item, on, false)
-                        }
-                        Preset::Arg(item) => {
-                            let args = env_lines(&self.tweak_args);
-                            let on = has_arg(&args, item);
-                            (item, on, false)
-                        }
-                        Preset::Env(key) => {
-                            let env = env_lines(&self.tweak_env);
-                            let on = has_env_key(&env, key);
-                            (key, on, false)
-                        }
-                        #[cfg(not(target_os = "windows"))]
-                        Preset::SteamVr => {
-                            let env = env_lines(&self.tweak_env);
-                            let on = has_env_key(&env, "PROTON_VR_RUNTIME");
-                            (label, on, false)
-                        }
-                    };
-                    let _ = changed;
-                    ui.horizontal(|ui| {
-                        ui.label(label);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.radio(!on, tr(&self.config, "preset_off")).clicked() && on {
-                                self.apply_preset(idx, preset, item, false);
-                            }
-                            if ui.radio(on, tr(&self.config, "preset_on")).clicked() && !on {
-                                self.apply_preset(idx, preset, item, true);
-                            }
-                        });
-                    });
-                }
                 ui.horizontal(|ui| {
                     ui.label(tr(&self.config, "xr_runtime_section"));
                     let mut sel = self.tweak_xr.clone();
@@ -7122,6 +7180,153 @@ impl eframe::App for App {
             });
             if close {
                 self.tweak_popup = None;
+            }
+        }
+        if let Some(idx) = self.quirks_popup {
+            let mut close = false;
+            let name = self.store.apps[idx].name.clone();
+            egui::Window::new(i18n::fill(
+                &tr(&self.config, "quirks_window_title"),
+                &[("name", &name)],
+            ))
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .order(egui::Order::Foreground)
+            .show(ui, |ui| {
+                ui.set_max_width(460.0);
+                ui.label(tr(&self.config, "quirks_hint"));
+                let (rec_fusion, rec_melon, rec_boneworks) = quirks::recommended_flags(&name);
+                // Presets: each radio adds or removes ONLY its own entry.
+                ui.label(tr(&self.config, "presets_label"));
+                let presets: Vec<(&str, Preset)> = vec![
+                    ("XWayland driver", Preset::Dll("winewayland=d")),
+                    ("Native dxgi", Preset::Dll("dxgi=n")),
+                    ("MelonLoader", Preset::Dll("version=n,b")),
+                    ("Unity DX11", Preset::Arg("-force-gfx-directx11")),
+                    ("Unity GL core", Preset::Arg("-force-glcore")),
+                    ("Shim trace log", Preset::Env("OVR_SHIM_LOG")),
+                    ("Fake plugin init", Preset::Env("IRIS_OVR_FAKE_INIT")),
+                    (
+                        "Disable VR runtime bring-up (Oculus plugin)",
+                        Preset::Env("IRIS_OVR_DISABLE_RUNTIME"),
+                    ),
+                ];
+                #[cfg(not(target_os = "windows"))]
+                let presets = {
+                    let mut p = presets;
+                    p.push(("SteamVR runtime", Preset::SteamVr));
+                    p
+                };
+                for (label, preset) in presets {
+                    let (item, on) = match preset {
+                        Preset::Dll(item) => {
+                            let env = self.store.apps[idx].launch_env.clone();
+                            (item, has_dll_override(&env, item))
+                        }
+                        Preset::Arg(item) => {
+                            let args = self.store.apps[idx].launch_args.clone();
+                            (item, has_arg(&args, item))
+                        }
+                        Preset::Env(key) => {
+                            let env = self.store.apps[idx].launch_env.clone();
+                            (key, has_env_key(&env, key))
+                        }
+                        #[cfg(not(target_os = "windows"))]
+                        Preset::SteamVr => {
+                            let env = self.store.apps[idx].launch_env.clone();
+                            (label, has_env_key(&env, "PROTON_VR_RUNTIME"))
+                        }
+                    };
+                    ui.horizontal(|ui| {
+                        ui.label(label);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.radio(!on, tr(&self.config, "preset_off")).clicked() && on {
+                                self.apply_quirk_preset(idx, preset, item, false);
+                            }
+                            if ui.radio(on, tr(&self.config, "preset_on")).clicked() && !on {
+                                self.apply_quirk_preset(idx, preset, item, true);
+                            }
+                        });
+                    });
+                }
+                ui.separator();
+                ui.label(tr(&self.config, "menu_section_quirks"));
+                // Fusion networking: Steamworks under SteamVR's app id.
+                if name.to_ascii_lowercase().contains("bonelab") {
+                    let label = if rec_fusion {
+                        format!(
+                            "{} {}",
+                            tr(&self.config, "fusion_quirk"),
+                            tr(&self.config, "recommended_mark")
+                        )
+                    } else {
+                        tr(&self.config, "fusion_quirk")
+                    };
+                    if ui
+                        .checkbox(&mut self.store.apps[idx].fusion_quirk, label)
+                        .changed()
+                    {
+                        self.save_store();
+                    }
+                }
+                // MelonLoader quirk: native-first dll lookup.
+                {
+                    let label = if rec_melon {
+                        format!(
+                            "{} {}",
+                            tr(&self.config, "melonloader_quirk"),
+                            tr(&self.config, "recommended_mark")
+                        )
+                    } else {
+                        tr(&self.config, "melonloader_quirk")
+                    };
+                    if ui
+                        .checkbox(&mut self.store.apps[idx].melonloader_quirk, label)
+                        .changed()
+                    {
+                        self.save_store();
+                    }
+                }
+                // Boneworks: UnityPlayer.dll patch.
+                if name.to_ascii_lowercase().contains("boneworks") {
+                    let label = if rec_boneworks {
+                        format!(
+                            "{} {}",
+                            tr(&self.config, "boneworks_patch"),
+                            tr(&self.config, "recommended_mark")
+                        )
+                    } else {
+                        tr(&self.config, "boneworks_patch")
+                    };
+                    if ui
+                        .checkbox(&mut self.store.apps[idx].boneworks_patch, label)
+                        .changed()
+                    {
+                        self.save_store();
+                    }
+                    if ui
+                        .checkbox(
+                            &mut self.store.apps[idx].boneworks_patch_force,
+                            tr(&self.config, "boneworks_patch_force"),
+                        )
+                        .changed()
+                    {
+                        self.save_store();
+                    }
+                    if ui.button(tr(&self.config, "restore_unityplayer")).clicked() {
+                        let dir = self.store.apps[idx].install_dir.clone();
+                        if restore_unityplayer(std::path::Path::new(&dir)) {
+                            self.status = tr(&self.config, "restore_unityplayer_done");
+                        } else {
+                            self.status = tr(&self.config, "restore_unityplayer_missing");
+                        }
+                    }
+                }
+                if ui.button(tr(&self.config, "cancel")).clicked() {
+                    close = true;
+                }
+            });
+            if close {
+                self.quirks_popup = None;
             }
         }
         if let Some(p) = self.install_prompt.clone() {

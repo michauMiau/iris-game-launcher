@@ -5,6 +5,7 @@ mod fetcher;
 mod i18n;
 mod launch;
 mod onboarding;
+mod quirks;
 mod settings;
 mod stop;
 mod vr;

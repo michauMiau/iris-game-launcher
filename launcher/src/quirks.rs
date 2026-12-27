@@ -25,3 +25,16 @@ pub fn steam_app_id_for(name: &str, app_id: &str, fusion_quirk: bool) -> String 
     }
     (h % 9_000_000_000 + 1_000_000_000).to_string()
 }
+
+/// Recommended quirks for a newly added game, by name: BONELAB wants
+/// Fusion networking and MelonLoader; Boneworks wants the UnityPlayer
+/// patch. Off for everything else. The quirks menu lets the user
+/// change any of them afterwards.
+pub fn recommended_flags(name: &str) -> (bool, bool, bool) {
+    let n = name.to_ascii_lowercase();
+    (
+        n.contains("bonelab"),
+        n.contains("bonelab"),
+        n.contains("boneworks"),
+    )
+}
