@@ -2108,6 +2108,7 @@ enum Preset {
 }
 
 /// Lines of a launch_env field, key=value form.
+#[allow(dead_code)]
 fn env_lines(text: &str) -> Vec<String> {
     text.lines()
         .map(|l| l.trim().to_string())
