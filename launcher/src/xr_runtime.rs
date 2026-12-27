@@ -9,6 +9,9 @@ pub const STEAMVR: &str = "steamvr";
 pub const WIVRN: &str = "wivrn";
 pub const MONADO: &str = "monado";
 pub const CUSTOM: &str = "custom";
+/// No override at all: the loader picks whatever the system default is
+/// (active_runtime.json / Proton's built-in default).
+pub const SYSTEM: &str = "system";
 
 pub fn presets() -> Vec<(&'static str, &'static str)> {
     vec![
@@ -16,6 +19,7 @@ pub fn presets() -> Vec<(&'static str, &'static str)> {
         (WIVRN, "WiVRn"),
         (MONADO, "Monado"),
         (CUSTOM, "Custom"),
+        (SYSTEM, "System default"),
     ]
 }
 

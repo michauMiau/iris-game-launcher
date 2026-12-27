@@ -37,6 +37,12 @@ fn wivrn_manifest_is_found_under_flatpak_root() {
 }
 
 #[test]
+fn system_default_preset_needs_no_manifest() {
+    assert_eq!(xr_runtime::manifest_for(xr_runtime::SYSTEM, "", ""), None);
+    assert!(xr_runtime::presets().contains(&(xr_runtime::SYSTEM, "System default")));
+}
+
+#[test]
 fn missing_preset_manifest_returns_none() {
     let home = std::env::temp_dir().join("xr-empty-home");
     std::fs::create_dir_all(&home).unwrap();

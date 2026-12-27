@@ -4958,10 +4958,12 @@ impl App {
                         &std::env::var("HOME").unwrap_or_default(),
                     ) {
                         auth::log_line(&msg);
+                    } else if effective_xr == xr_runtime::SYSTEM {
+                        auth::log_line("XR runtime preset system default — leaving runtime unset");
                     } else {
                         auth::log_line(&format!(
-                        "XR runtime preset {effective_xr} — no manifest found, leaving runtime unset"
-                    ));
+                            "XR runtime preset {effective_xr} — no manifest found, leaving runtime unset"
+                        ));
                     }
                 }
             }
