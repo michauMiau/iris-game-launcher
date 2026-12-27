@@ -41,7 +41,7 @@ fn find_manifest(home: &str, name_prefix: &str) -> Option<std::path::PathBuf> {
         std::path::PathBuf::from("/usr/share/openxr"),
     ];
     for root in roots {
-        if let Some(found) = walk(&root, name_prefix, 4) {
+        if let Some(found) = walk(&root, name_prefix, 5) {
             return Some(found);
         }
     }
