@@ -151,6 +151,8 @@ pub(crate) const EN: &[(&str, &str)] = &[
     ("token_kind_login", "login token (OC)"),
     ("token_kind_frl", "app token — press Login in browser"),
     ("token_kind_unknown", "unknown format"),
+    ("xr_runtime_section", "XR runtime"),
+    ("xr_runtime_custom_hint", "manifest path:"),
     ("login_link_handler_label", "login link handler"),
     ("handler_status_linux_set", "login link points into this launcher ({exec})"),
     ("handler_status_linux_none", "not set — login links go nowhere"),

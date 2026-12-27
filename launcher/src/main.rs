@@ -23,6 +23,7 @@ mod proton;
 mod quirks;
 mod settings;
 mod steam_shortcuts;
+mod xr_runtime;
 
 #[derive(Serialize, Deserialize, Default)]
 struct Config {
@@ -68,6 +69,13 @@ struct Config {
     /// Config default starts false so the wizard opens on first run.
     #[serde(default = "default_setup_done")]
     setup_done: bool,
+    /// Default XR runtime preset (steamvr/wivrn/monado/custom); empty = SteamVR.
+    /// A per-game `xr_runtime` overrides this.
+    #[serde(default)]
+    xr_runtime: String,
+    /// Custom runtime manifest path, used when the preset is "custom".
+    #[serde(default)]
+    xr_runtime_custom: String,
 }
 
 fn default_setup_done() -> bool {
@@ -286,6 +294,8 @@ struct GameEntry {
     /// off by default; only meaningful for games with Fusion installed.
     #[serde(default)]
     pub fusion_quirk: bool,
+    #[serde(default)]
+    pub xr_runtime: String,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -494,6 +504,7 @@ struct App {
     /// Popup text fields, kept between frames so typing survives.
     tweak_args: String,
     tweak_env: String,
+    tweak_xr: String,
     /// Name shown in the top download row while the download is a tool
     /// (Proton / MelonLoader) rather than a game.
     dl_label: String,
@@ -2819,6 +2830,7 @@ impl App {
             tweak_popup: None,
             tweak_args: String::new(),
             tweak_env: String::new(),
+            tweak_xr: String::new(),
             onboarding: onboarding::Onboarding::new(fresh_config),
         }
     }
@@ -4265,6 +4277,7 @@ impl App {
                             proton: String::new(),
                             steam_added: false,
                             fusion_quirk: false,
+                            xr_runtime: String::new(),
                             launch_args: Vec::new(),
                             launch_env: Vec::new(),
                         });
@@ -4519,6 +4532,7 @@ impl App {
             proton: String::new(),
             steam_added: false,
             fusion_quirk: false,
+            xr_runtime: String::new(),
         };
         self.store.apps.push(entry.clone());
         self.save_store();
@@ -4665,6 +4679,7 @@ impl App {
                         proton: String::new(),
                         steam_added: false,
                         fusion_quirk: false,
+                        xr_runtime: String::new(),
                         launch_args: Vec::new(),
                         launch_env: Vec::new(),
                     });
@@ -4814,6 +4829,14 @@ impl App {
             cmd.current_dir(game_dir);
             prefix_env(&mut cmd, &prefix);
             #[cfg(not(target_os = "windows"))]
+            let effective_xr = if !g.xr_runtime.is_empty() {
+                g.xr_runtime.clone()
+            } else {
+                self.config.xr_runtime.clone()
+            };
+            #[cfg(not(target_os = "windows"))]
+            let steamvr_ok = effective_xr.is_empty() || effective_xr == xr_runtime::STEAMVR;
+            #[cfg(not(target_os = "windows"))]
             if use_proton {
                 cmd.env(
                     "SteamAppId",
@@ -4833,92 +4856,112 @@ impl App {
                 // nobody does, and Proton's bridge only connects to a live
                 // vrserver (Valve issue #962). The launcher takes over both
                 // jobs: persist PROTON_VR_RUNTIME once and bring vrserver up.
-                if let Some(root) = steamvr_runtime_root(&std::env::var("HOME").unwrap_or_default())
-                {
-                    if !has_env_key(&g.launch_env, "PROTON_VR_RUNTIME") {
-                        let mut env = g.launch_env.clone();
-                        if toggle_env_entry(
-                            &mut env,
-                            "PROTON_VR_RUNTIME",
-                            &root.to_string_lossy(),
-                            true,
-                        ) {
-                            g.launch_env = env.clone();
-                            if let Some(e) = self.store.apps.get_mut(self.selected) {
-                                e.launch_env = env;
-                                self.save_store();
-                            }
-                            auth::log_line(&format!(
-                                "SteamVR found, PROTON_VR_RUNTIME enabled for game {} ({})",
-                                folder_name(&g.name),
-                                root.display()
-                            ));
-                        }
-                    }
-                    if has_env_key(&g.launch_env, "PROTON_VR_RUNTIME") {
-                        if std::env::var_os("XR_RUNTIME_JSON").is_none() {
-                            if let Some(manifest) = steamxr_manifest(&root) {
+                // When the preset is not SteamVR, point the loader at the
+                // preset's own OpenXR manifest instead.
+                if steamvr_ok {
+                    if let Some(root) =
+                        steamvr_runtime_root(&std::env::var("HOME").unwrap_or_default())
+                    {
+                        if !has_env_key(&g.launch_env, "PROTON_VR_RUNTIME") {
+                            let mut env = g.launch_env.clone();
+                            if toggle_env_entry(
+                                &mut env,
+                                "PROTON_VR_RUNTIME",
+                                &root.to_string_lossy(),
+                                true,
+                            ) {
+                                g.launch_env = env.clone();
+                                if let Some(e) = self.store.apps.get_mut(self.selected) {
+                                    e.launch_env = env;
+                                    self.save_store();
+                                }
                                 auth::log_line(&format!(
-                                    "OpenXR runtime manifest pointed at {}",
-                                    manifest.display()
+                                    "SteamVR found, PROTON_VR_RUNTIME enabled for game {} ({})",
+                                    folder_name(&g.name),
+                                    root.display()
                                 ));
-                                cmd.env("XR_RUNTIME_JSON", manifest);
                             }
-                        } else {
-                            auth::log_line(
+                        }
+                        if has_env_key(&g.launch_env, "PROTON_VR_RUNTIME") {
+                            if std::env::var_os("XR_RUNTIME_JSON").is_none() {
+                                if let Some(manifest) = steamxr_manifest(&root) {
+                                    auth::log_line(&format!(
+                                        "OpenXR runtime manifest pointed at {}",
+                                        manifest.display()
+                                    ));
+                                    cmd.env("XR_RUNTIME_JSON", manifest);
+                                }
+                            } else {
+                                auth::log_line(
                                 "XR_RUNTIME_JSON already set in environment; leaving it unchanged",
                             );
-                        }
-                        if proton_vr_capable(&inner_bin) {
-                            wine_vr_registry_gate(&prefix, &inner_bin);
-                        }
-                        if vrserver_running_cached() {
-                            auth::log_line("vrserver already running — the game bridges into it");
-                            vr_netns_diag();
-                            if !proton_vr_capable(&inner_bin) {
+                            }
+                            if proton_vr_capable(&inner_bin) {
+                                wine_vr_registry_gate(&prefix, &inner_bin);
+                            }
+                            if vrserver_running_cached() {
                                 auth::log_line(
+                                    "vrserver already running — the game bridges into it",
+                                );
+                                vr_netns_diag();
+                                if !proton_vr_capable(&inner_bin) {
+                                    auth::log_line(
                                     "this Proton build cannot open XR outside Steam - Valve's VR registry and wineopenxr only initialize through Steam (issues #7382 and #8256); download GE-Proton 10-33 or newer in Proton versions and pick it for this game",
                                 );
+                                }
+                            } else {
+                                // SteamVR ships .desktop handlers for vrserver; the
+                                // launcher never spawns vrserver itself.
+                                auth::log_line("vrserver not running — start SteamVR via its desktop handler, then launch the game");
                             }
-                        } else {
-                            // SteamVR ships .desktop handlers for vrserver; the
-                            // launcher never spawns vrserver itself.
-                            auth::log_line("vrserver not running — start SteamVR via its desktop handler, then launch the game");
-                        }
-                        // Forward VR_RUNTIME_DIR only when a real pipe directory is
-                        // advertised/discovered from the live vrserver. On Linux
-                        // SteamVR often uses abstract AF_UNIX sockets (no filesystem
-                        // pipe path like /tmp/steamvr), so guessing a directory can
-                        // break connection — leave it unset unless known.
-                        let from_server =
-                            vr_runtime_dir_from_server_env().or_else(vr_runtime_dir_discovered);
-                        match &from_server {
-                            Some(d) => {
-                                cmd.env("VR_RUNTIME_DIR", d);
-                                auth::log_line(&format!(
-                                    "VR_RUNTIME_DIR forwarded from the live vrserver: {}",
-                                    d.display()
-                                ));
-                            }
-                            None => {
-                                // Do not guess a filesystem pipe dir: SteamVR on Linux commonly
-                                // uses abstract AF_UNIX sockets (no /tmp/steamvr path). Only
-                                // forward VR_RUNTIME_DIR when a real directory was discovered
-                                // from the live vrserver or socket paths.
-                                auth::log_line(
+                            // Forward VR_RUNTIME_DIR only when a real pipe directory is
+                            // advertised/discovered from the live vrserver. On Linux
+                            // SteamVR often uses abstract AF_UNIX sockets (no filesystem
+                            // pipe path like /tmp/steamvr), so guessing a directory can
+                            // break connection — leave it unset unless known.
+                            let from_server =
+                                vr_runtime_dir_from_server_env().or_else(vr_runtime_dir_discovered);
+                            match &from_server {
+                                Some(d) => {
+                                    cmd.env("VR_RUNTIME_DIR", d);
+                                    auth::log_line(&format!(
+                                        "VR_RUNTIME_DIR forwarded from the live vrserver: {}",
+                                        d.display()
+                                    ));
+                                }
+                                None => {
+                                    // Do not guess a filesystem pipe dir: SteamVR on Linux commonly
+                                    // uses abstract AF_UNIX sockets (no /tmp/steamvr path). Only
+                                    // forward VR_RUNTIME_DIR when a real directory was discovered
+                                    // from the live vrserver or socket paths.
+                                    auth::log_line(
                                     "VR_RUNTIME_DIR not set: no pipe directory advertised or discovered from vrserver (SteamVR on Linux uses abstract sockets, not /tmp/steamvr)",
                                 );
+                                }
                             }
+                            // With the runtime live Unity renders to the VR compositor,
+                            // not the desktop window: an empty window on the desktop is
+                            // expected, the picture belongs to the headset.
+                            auth::log_line("VR runtime wired: game renders into the VR compositor, connect the headset (Steam Link VR) to see it");
+                        } else {
+                            // Radio unchecked: leave the XR runtime undiscoverable so
+                            // Unity falls back to flatscreen and the desktop window
+                            // actually shows the game.
+                            auth::log_line("SteamVR radio off — flatscreen launch, XR runtime not wired, desktop window renders the game");
                         }
-                        // With the runtime live Unity renders to the VR compositor,
-                        // not the desktop window: an empty window on the desktop is
-                        // expected, the picture belongs to the headset.
-                        auth::log_line("VR runtime wired: game renders into the VR compositor, connect the headset (Steam Link VR) to see it");
+                    }
+                } else {
+                    if let Some(msg) = xr_runtime::apply(
+                        &mut cmd,
+                        &effective_xr,
+                        &self.config.xr_runtime_custom,
+                        &std::env::var("HOME").unwrap_or_default(),
+                    ) {
+                        auth::log_line(&msg);
                     } else {
-                        // Radio unchecked: leave the XR runtime undiscoverable so
-                        // Unity falls back to flatscreen and the desktop window
-                        // actually shows the game.
-                        auth::log_line("SteamVR radio off — flatscreen launch, XR runtime not wired, desktop window renders the game");
+                        auth::log_line(&format!(
+                        "XR runtime preset {effective_xr} — no manifest found, leaving runtime unset"
+                    ));
                     }
                 }
             }
@@ -5166,6 +5209,24 @@ impl App {
             }
             if let Some(pid) = revive_injector_start(&self.data_root().join("tools")) {
                 auth::log_line(&format!("revive layer: injector started pid {pid}"));
+            }
+            let effective_xr = if !g.xr_runtime.is_empty() {
+                g.xr_runtime.clone()
+            } else {
+                self.config.xr_runtime.clone()
+            };
+            if !effective_xr.is_empty() && effective_xr != xr_runtime::STEAMVR {
+                if let Some(m) = xr_runtime::manifest_for(
+                    &effective_xr,
+                    &self.config.xr_runtime_custom,
+                    &std::env::var("USERPROFILE").unwrap_or_default(),
+                ) {
+                    let shown = m.display().to_string();
+                    xr_json = Some(m);
+                    auth::log_line(&format!(
+                        "OpenXR runtime preset {effective_xr} pointed at {shown}"
+                    ));
+                }
             }
             let mut cmd = std::process::Command::new(&exe);
             cmd.current_dir(exe.parent().unwrap_or(Path::new(".")));
@@ -5927,6 +5988,7 @@ impl App {
                                 let g = &self.store.apps[idx];
                                 self.tweak_args = g.launch_args.join("\n");
                                 self.tweak_env = g.launch_env.join("\n");
+                                self.tweak_xr = g.xr_runtime.clone();
                                 self.tweak_popup = Some(idx);
                                 auth::log_line("launch options popup opened");
                                 // The open menu sits above the popup layer and
@@ -6998,6 +7060,22 @@ impl eframe::App for App {
                     });
                 }
                 ui.horizontal(|ui| {
+                    ui.label(tr(&self.config, "xr_runtime_section"));
+                    let mut sel = self.tweak_xr.clone();
+                    egui::ComboBox::from_id_salt("tweak_xr")
+                        .selected_text(sel.clone())
+                        .show_ui(ui, |ui| {
+                            for (id, name) in xr_runtime::presets() {
+                                if ui
+                                    .selectable_value(&mut sel, id.to_string(), name)
+                                    .changed()
+                                {
+                                    self.tweak_xr = sel.clone();
+                                }
+                            }
+                        });
+                });
+                ui.horizontal(|ui| {
                     if ui.button(tr(&self.config, "tweak_save")).clicked() {
                         if let Some(e) = self.store.apps.get_mut(idx) {
                             e.launch_args = self
@@ -7012,6 +7090,7 @@ impl eframe::App for App {
                                 .map(|l| l.trim().to_string())
                                 .filter(|l| !l.is_empty())
                                 .collect();
+                            e.xr_runtime = self.tweak_xr.clone();
                         }
                         self.save_store();
                         self.status = i18n::fill(

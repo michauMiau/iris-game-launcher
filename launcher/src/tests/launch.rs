@@ -230,6 +230,7 @@ fn update_check_says_available_or_none() {
         proton: String::new(),
         steam_added: false,
         fusion_quirk: false,
+        xr_runtime: String::new(),
         launch_args: Vec::new(),
         launch_env: Vec::new(),
     };
@@ -346,6 +347,7 @@ fn import_matches_a_folder_by_oculus_manifest_app_id() {
         proton: String::new(),
         steam_added: false,
         fusion_quirk: false,
+        xr_runtime: String::new(),
     });
     app.import_folder(root.join("copy"));
     assert_eq!(app.store.apps.len(), 1, "match must add no second entry");
@@ -391,6 +393,7 @@ fn launch_env_stamps_entitlement_basis() {
         proton: String::new(),
         steam_added: false,
         fusion_quirk: false,
+        xr_runtime: String::new(),
         launch_args: Vec::new(),
         launch_env: vec!["TESTKEY=testval".into()],
     };

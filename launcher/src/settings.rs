@@ -217,6 +217,38 @@ impl App {
         egui::Frame::group(ui.style()).show(ui, |ui| {
             ui.set_min_width(sect_w);
             ui.set_max_width(sect_w);
+            ui.label(tr(&self.config, "xr_runtime_section"));
+            let mut sel = self.config.xr_runtime.clone();
+            egui::ComboBox::from_id_salt("xr_runtime")
+                .selected_text(sel.clone())
+                .show_ui(ui, |ui| {
+                    for (id, name) in crate::xr_runtime::presets() {
+                        if ui
+                            .selectable_value(&mut sel, id.to_string(), name)
+                            .changed()
+                        {
+                            self.config.xr_runtime = sel.clone();
+                            self.save_config();
+                        }
+                    }
+                });
+            if self.config.xr_runtime == crate::xr_runtime::CUSTOM {
+                ui.horizontal(|ui| {
+                    ui.label(tr(&self.config, "xr_runtime_custom_hint"));
+                    if ui
+                        .add(egui::TextEdit::singleline(
+                            &mut self.config.xr_runtime_custom,
+                        ))
+                        .changed()
+                    {
+                        self.save_config();
+                    }
+                });
+            }
+        });
+        egui::Frame::group(ui.style()).show(ui, |ui| {
+            ui.set_min_width(sect_w);
+            ui.set_max_width(sect_w);
             ui.label(tr(&self.config, "login_header"));
             ui.label(tr(&self.config, "login_handler"));
             ui.horizontal(|ui| {

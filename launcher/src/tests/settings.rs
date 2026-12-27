@@ -85,6 +85,7 @@ fn rescan_registers_a_store_owned_folder_instead_of_a_twin_card() {
         proton: String::new(),
         steam_added: false,
         fusion_quirk: false,
+        xr_runtime: String::new(),
         launch_args: Vec::new(),
         launch_env: Vec::new(),
     });
@@ -311,6 +312,7 @@ fn index_keyed_popups_reset_when_library_shrinks() {
         proton: String::new(),
         steam_added: false,
         fusion_quirk: false,
+        xr_runtime: String::new(),
     });
     app.store.apps.push(GameEntry {
         description: String::new(),
@@ -332,6 +334,7 @@ fn index_keyed_popups_reset_when_library_shrinks() {
         proton: String::new(),
         steam_added: false,
         fusion_quirk: false,
+        xr_runtime: String::new(),
     });
     app.tweak_popup = Some(1);
     #[cfg(not(target_os = "windows"))]

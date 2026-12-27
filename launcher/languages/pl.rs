@@ -151,6 +151,8 @@ pub(crate) const PL: &[(&str, &str)] = &[
     ("token_kind_login", "token logowania (OC)"),
     ("token_kind_frl", "token aplikacji — kliknij „Zaloguj w przeglądarce”"),
     ("token_kind_unknown", "nieznany format"),
+    ("xr_runtime_section", "Runtime XR"),
+    ("xr_runtime_custom_hint", "ścieżka manifestu:"),
     ("login_link_handler_label", "obsługa łącza logowania"),
     ("handler_status_linux_set", "łącze logowania wskazuje na ten launcher ({exec})"),
     ("handler_status_linux_none", "nie ustawione — link logowania prowadzi donikąd"),
