@@ -61,7 +61,6 @@ pub(crate) const EN: &[(&str, &str)] = &[
     ("update", "Update"),
     ("update_available", "Update available: {desc}"),
     ("fusion_quirk", "Fusion networking (SteamVR app id)"),
-    ("menu_section_quirks", "Quirks"),
     ("quirks_menu", "Quirks…"),
     ("general_options_label", "General options"),
     ("game_specific_quirks_label", "Game-specific quirks"),
