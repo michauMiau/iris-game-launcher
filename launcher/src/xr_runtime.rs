@@ -76,6 +76,7 @@ fn walk(dir: &std::path::Path, name_prefix: &str, depth: usize) -> Option<std::p
 /// Point the launch command at a non-SteamVR runtime. Returns the log line
 /// to print, None when the preset needs no override (SteamVR/empty) or no
 /// manifest was found.
+#[cfg_attr(target_os = "windows", allow(dead_code))]
 pub fn apply(
     cmd: &mut std::process::Command,
     preset: &str,
