@@ -2102,9 +2102,6 @@ enum Preset {
     Dll(&'static str),
     Arg(&'static str),
     Env(&'static str),
-    /// Adds PROTON_VR_RUNTIME pointing at the SteamVR Linux install.
-    #[cfg(not(target_os = "windows"))]
-    SteamVr,
 }
 
 /// Lines of a launch_env field, key=value form.
@@ -4042,21 +4039,15 @@ impl App {
                 self.melon_pending_idx = None;
             }
         }
-        // A finished MelonLoader install is stored on the game, not hidden in
-        // the launch code: the option shows in Launch options and its radio
-        // can turn it off without deleting the loader.
+        // A finished MelonLoader install turns on the melonloader quirk:
+        // the quirk (not a launch_env edit) is what makes the version.dll
+        // proxy resolve, so installing and toggling off never diverge.
         if let Some(idx) = self.melon_pending_idx.take() {
-            #[cfg(target_os = "windows")]
-            let _ = idx;
-            #[cfg(not(target_os = "windows"))]
             if let Some(e) = self.store.apps.get_mut(idx) {
-                let mut env = env_lines(&e.launch_env.join("\n"));
-                if toggle_dll_override(&mut env, "version=n,b", true) {
-                    e.launch_env = env;
-                    auth::log_line(
-                        "MelonLoader dll override added to launch options (version=n,b)",
-                    );
+                if !e.melonloader_quirk {
+                    e.melonloader_quirk = true;
                     self.save_store();
+                    auth::log_line("MelonLoader installed: melonloader quirk enabled");
                 }
             }
         }
@@ -5472,19 +5463,6 @@ impl App {
                 let mut args = e.launch_args.clone();
                 if toggle_arg(&mut args, item, on) {
                     e.launch_args = args;
-                }
-            }
-            #[cfg(not(target_os = "windows"))]
-            Preset::SteamVr => {
-                let home = std::env::var("HOME").unwrap_or_default();
-                let Some(root) = steamvr_runtime_root(&home) else {
-                    self.status =
-                        "SteamVR install not found — install SteamVR for Linux first".into();
-                    return;
-                };
-                let mut env = e.launch_env.clone();
-                if toggle_env_entry(&mut env, "PROTON_VR_RUNTIME", &root.to_string_lossy(), on) {
-                    e.launch_env = env;
                 }
             }
             Preset::Env(key) => {
@@ -7196,12 +7174,12 @@ impl eframe::App for App {
                 ui.set_max_width(460.0);
                 ui.label(tr(&self.config, "quirks_hint"));
                 let (rec_fusion, rec_melon, rec_boneworks) = quirks::recommended_flags(&name);
-                // Presets: each radio adds or removes ONLY its own entry.
-                ui.label(tr(&self.config, "presets_label"));
+                // General options: each toggle adds or removes ONLY its own
+                // launch_env/launch_args entry.
+                ui.label(tr(&self.config, "general_options_label"));
                 let presets: Vec<(&str, Preset)> = vec![
                     ("XWayland driver", Preset::Dll("winewayland=d")),
                     ("Native dxgi", Preset::Dll("dxgi=n")),
-                    ("MelonLoader", Preset::Dll("version=n,b")),
                     ("Unity DX11", Preset::Arg("-force-gfx-directx11")),
                     ("Unity GL core", Preset::Arg("-force-glcore")),
                     ("Shim trace log", Preset::Env("OVR_SHIM_LOG")),
@@ -7211,12 +7189,6 @@ impl eframe::App for App {
                         Preset::Env("IRIS_OVR_DISABLE_RUNTIME"),
                     ),
                 ];
-                #[cfg(not(target_os = "windows"))]
-                let presets = {
-                    let mut p = presets;
-                    p.push(("SteamVR runtime", Preset::SteamVr));
-                    p
-                };
                 for (label, preset) in presets {
                     let (item, on) = match preset {
                         Preset::Dll(item) => {
@@ -7231,26 +7203,14 @@ impl eframe::App for App {
                             let env = self.store.apps[idx].launch_env.clone();
                             (key, has_env_key(&env, key))
                         }
-                        #[cfg(not(target_os = "windows"))]
-                        Preset::SteamVr => {
-                            let env = self.store.apps[idx].launch_env.clone();
-                            (label, has_env_key(&env, "PROTON_VR_RUNTIME"))
-                        }
                     };
-                    ui.horizontal(|ui| {
-                        ui.label(label);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.radio(!on, tr(&self.config, "preset_off")).clicked() && on {
-                                self.apply_quirk_preset(idx, preset, item, false);
-                            }
-                            if ui.radio(on, tr(&self.config, "preset_on")).clicked() && !on {
-                                self.apply_quirk_preset(idx, preset, item, true);
-                            }
-                        });
-                    });
+                    let mut on = on;
+                    if ui.checkbox(&mut on, label).changed() {
+                        self.apply_quirk_preset(idx, preset, item, on);
+                    }
                 }
                 ui.separator();
-                ui.label(tr(&self.config, "menu_section_quirks"));
+                ui.label(tr(&self.config, "game_specific_quirks_label"));
                 // Fusion networking: Steamworks under SteamVR's app id.
                 if name.to_ascii_lowercase().contains("bonelab") {
                     let label = if rec_fusion {
