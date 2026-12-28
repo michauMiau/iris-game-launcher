@@ -1,10 +1,10 @@
 [package]
 name = "iris-launcher"
-version = "0.62.0"
+version = "0.63.0"
 edition = "2021"
 
 [dependencies]
-eframe = { version = "0.38", default-features = false, features = ["glow", "x11", "wayland", "default_fonts", "clipboard", "accesskit"] }
+eframe = { version = "0.38", default-features = false, features = ["wgpu", "x11", "wayland", "default_fonts", "clipboard", "accesskit"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = "3"
