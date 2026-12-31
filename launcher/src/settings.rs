@@ -496,6 +496,9 @@ impl App {
                         Err(e) => e,
                     };
                 }
+                if ui.button("Quick logs…").clicked() {
+                    self.quick_logs_popup = true;
+                }
             });
             // Store-id override for the selected game only.
             ui.label(tr(&self.config, "debug_selected_store_id"));
@@ -571,6 +574,9 @@ impl App {
             {
                 self.config.ovr_server = stext.trim().to_string();
                 self.save_config();
+            }
+            if ui.button("Quick logs…").clicked() {
+                self.quick_logs_popup = true;
             }
         });
     }

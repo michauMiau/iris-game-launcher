@@ -16,6 +16,7 @@ mod achievements;
 mod auth;
 mod cli;
 mod fetcher;
+mod logs;
 mod i18n;
 mod onboarding;
 mod proton;
@@ -406,6 +407,17 @@ struct App {
     /// natively, so the picker (and its popup) does not exist there.
     #[cfg(not(target_os = "windows"))]
     proton_popup: bool,
+    /// Removal dialog: user picks locations and folder kinds explicitly.
+    #[cfg(not(target_os = "windows"))]
+    proton_remove_popup: bool,
+    #[cfg(not(target_os = "windows"))]
+    proton_remove_launcher: bool,
+    #[cfg(not(target_os = "windows"))]
+    proton_remove_steam: bool,
+    #[cfg(not(target_os = "windows"))]
+    proton_remove_stable: bool,
+    #[cfg(not(target_os = "windows"))]
+    proton_remove_versioned: bool,
     /// The bearer token field is masked until this is pressed.
     token_revealed: bool,
     /// The account id label is masked until this is pressed.
@@ -514,6 +526,10 @@ struct App {
     tweak_popup: Option<usize>,
     /// Game whose quirks popup is open.
     quirks_popup: Option<usize>,
+    /// Quick logs zip popup (Settings → Debug → Quick logs…).
+    quick_logs_popup: bool,
+    /// Optional game logs (Player.log from AppData/LocalLow) in the zip.
+    logs_include_game: bool,
     /// Popup text fields, kept between frames so typing survives.
     tweak_args: String,
     tweak_env: String,
@@ -2113,6 +2129,24 @@ fn env_lines(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// Proton installs used to be versioned folders (GE-Proton10-33). New
+/// installs land in a stable `proton-ge` folder; when a stored path no
+/// longer exists, fall back to the stable sibling so old games keep
+/// launching without re-picking.
+pub fn resolve_proton_path(p: &str) -> PathBuf {
+    let path = PathBuf::from(p);
+    if path.exists() {
+        return path;
+    }
+    if let Some(parent) = path.parent() {
+        let stable = parent.join("proton-ge");
+        if stable.exists() {
+            return stable;
+        }
+    }
+    path
+}
+
 /// Wine joins override entries with commas, and an order spec like
 /// "version=n,b" contains commas itself, so entries are matched at boundary
 /// positions instead of naive comma splitting.
@@ -2913,6 +2947,16 @@ impl App {
             melon_popup: None,
             #[cfg(not(target_os = "windows"))]
             proton_popup: false,
+            #[cfg(not(target_os = "windows"))]
+            proton_remove_popup: false,
+            #[cfg(not(target_os = "windows"))]
+            proton_remove_launcher: true,
+            #[cfg(not(target_os = "windows"))]
+            proton_remove_steam: false,
+            #[cfg(not(target_os = "windows"))]
+            proton_remove_stable: true,
+            #[cfg(not(target_os = "windows"))]
+            proton_remove_versioned: false,
             token_revealed: false,
             account_id_revealed: false,
             size_slot: std::sync::Arc::new(std::sync::Mutex::new(None)),
@@ -2972,6 +3016,8 @@ impl App {
             launch_slot: std::sync::Arc::new(std::sync::Mutex::new(None)),
             tweak_popup: None,
             quirks_popup: None,
+            quick_logs_popup: false,
+            logs_include_game: false,
             tweak_args: String::new(),
             tweak_env: String::new(),
             tweak_xr: String::new(),
@@ -3748,14 +3794,6 @@ impl App {
                 self.load_releases(r);
             }
         }
-    }
-
-    /// Unpack a chosen Proton GE build into Steam's compatibilitytools.d
-    /// (default, picked from Steam) or the launcher's own proton dir.
-    /// The download itself lives in src/proton.rs.
-    #[cfg(not(target_os = "windows"))]
-    fn install_proton(&mut self) {
-        proton::download(self);
     }
 
     /// Install the chosen MelonLoader release into ONE game, addressed by
@@ -5695,7 +5733,7 @@ impl App {
             let steam_app_id = quirks::steam_app_id_for(&g.name, &g.app_id, g.fusion_quirk);
             let (inner_bin, inner) = if !g.proton.is_empty() {
                 (
-                    PathBuf::from(g.proton.clone()),
+                    resolve_proton_path(&g.proton),
                     vec![
                         "waitforexitandrun".to_string(),
                         exe.to_string_lossy().into_owned(),
@@ -5703,7 +5741,7 @@ impl App {
                 )
             } else if !self.config.proton_selected.is_empty() {
                 (
-                    PathBuf::from(self.config.proton_selected.clone()),
+                    resolve_proton_path(&self.config.proton_selected),
                     vec![
                         "waitforexitandrun".to_string(),
                         exe.to_string_lossy().into_owned(),
@@ -7290,6 +7328,9 @@ impl eframe::App for App {
                 self.quirks_popup = None;
             }
         }
+        if self.quick_logs_popup {
+            logs::draw_quick_logs(self, ui);
+        }
         if let Some(p) = self.install_prompt.clone() {
             let name = self
                 .store
@@ -7487,61 +7528,11 @@ impl eframe::App for App {
         }
         #[cfg(not(target_os = "windows"))]
         if self.proton_popup {
-            egui::Window::new("Proton version")
-                .order(egui::Order::Foreground)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ui, |ui| {
-                    if self.proton_releases.is_empty() {
-                        ui.label(tr(&self.config, "proton_release_loading"));
-                    } else {
-                        let picked = self
-                            .proton_releases
-                            .get(self.proton_pick)
-                            .map(|(tag, asset, _)| format!("{tag} ({asset})"))
-                            .unwrap_or_else(|| tr(&self.config, "proton_pick_version"));
-                        egui::ComboBox::from_id_salt("proton_ge_release")
-                            .selected_text(picked)
-                            .show_ui(ui, |ui| {
-                                for (i, (tag, asset, _url)) in
-                                    self.proton_releases.iter().enumerate()
-                                {
-                                    if ui
-                                        .selectable_value(
-                                            &mut self.proton_pick,
-                                            i,
-                                            format!("{tag} ({asset})"),
-                                        )
-                                        .changed()
-                                    {
-                                        self.proton_pick = i;
-                                    }
-                                }
-                            });
-                        ui.horizontal(|ui| {
-                            // No Steam on this machine: the Steam radio would
-                            // create a phantom folder Steam never reads.
-                            ui.add_enabled_ui(steam_present(), |ui| {
-                                ui.radio_value(&mut self.proton_to_steam, true, "install for Steam too");
-                            });
-                            ui.radio_value(&mut self.proton_to_steam, false, "install only for the launcher");
-                        });
-                        if !steam_present() {
-                            self.proton_to_steam = false;
-                            ui.label("no Steam install found here, so only the launcher folder is offered");
-                        } else {
-                            ui.label("Steam picks tools up from compatibilitytools.d by itself; the launcher folder is only needed for games launched here.");
-                        }
-                        ui.add_enabled_ui(!self.install_inflight, |ui| {
-                            if ui.button("Download chosen Proton").clicked() {
-                                self.install_proton();
-                                self.proton_popup = false;
-                            }
-                        });
-                    }
-                    if ui.button("Close").clicked() {
-                        self.proton_popup = false;
-                    }
-                });
+            proton::draw_popup(self, ui);
+        }
+        #[cfg(not(target_os = "windows"))]
+        if self.proton_remove_popup {
+            proton::draw_remove_popup(self, ui);
         }
     }
 }
